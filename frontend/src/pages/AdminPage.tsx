@@ -1,11 +1,17 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Building, MapPin, Pencil, Plus, Search, Trash, X } from "lucide-react";
 import toast from "react-hot-toast";
-import { Navigate } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 import { AdminAuditoria } from "../components/admin/AdminAuditoria";
 import { AdminDashboard } from "../components/admin/AdminDashboard";
-import { AdminSidebar, type AdminTab } from "../components/admin/AdminSidebar";
+import { AdminSidebar } from "../components/admin/AdminSidebar";
+import { DigiturnoAdminRoutes } from "../components/admin/digiturno/DigiturnoAdminRoutes";
+import {
+  loadAdminPanelModule,
+  saveAdminPanelModule,
+  type AdminPanelModule,
+} from "../constants/storage";
 import { Modal } from "../components/admin/Modal";
 import { ToggleSwitch } from "../components/admin/ToggleSwitch";
 import { useAuth } from "../context/AuthContext";
@@ -21,7 +27,9 @@ import type {
 
 export default function AdminPage() {
   const { token, rol, logout, isAuthenticated } = useAuth();
-  const [tab, setTab] = useState<AdminTab>("dashboard");
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [adminModule, setAdminModule] = useState<AdminPanelModule>(() => loadAdminPanelModule());
   const [sedes, setSedes] = useState<Sede[]>([]);
   const [salas, setSalas] = useState<Sala[]>([]);
   const [consultorios, setConsultorios] = useState<Consultorio[]>([]);
@@ -58,6 +66,19 @@ export default function AdminPage() {
     reload();
   }, [reload, token]);
 
+  useEffect(() => {
+    if (location.pathname.startsWith("/admin/digiturno")) {
+      if (adminModule !== "digiturno") {
+        setAdminModule("digiturno");
+        saveAdminPanelModule("digiturno");
+      }
+      return;
+    }
+    if (adminModule === "digiturno" && location.pathname === "/admin") {
+      navigate("/admin/digiturno/estadisticas", { replace: true });
+    }
+  }, [adminModule, location.pathname, navigate]);
+
   if (!isAuthenticated || !token) {
     return <Navigate to="/login" replace />;
   }
@@ -67,50 +88,92 @@ export default function AdminPage() {
 
   const isAdmin = rol === "ADMIN";
 
+  const handleModuleChange = (module: AdminPanelModule) => {
+    saveAdminPanelModule(module);
+    setAdminModule(module);
+    navigate(module === "digiturno" ? "/admin/digiturno/estadisticas" : "/admin/dashboard");
+  };
+
   return (
     <div className="flex h-screen w-full overflow-hidden bg-slate-50 text-slate-800">
-      <AdminSidebar activeTab={tab} onTabChange={setTab} onLogout={logout} />
+      <AdminSidebar adminModule={adminModule} onModuleChange={handleModuleChange} onLogout={logout} />
 
       <main className="flex-1 h-full min-w-0 overflow-y-auto p-6 bg-slate-50">
         {error && <p className="mb-4 text-red-600 text-sm">{error}</p>}
 
-        {tab === "dashboard" && token && (
-          <AdminDashboard token={token} medicos={medicos} sedes={sedes} salas={salas} />
-        )}
-
-        {tab === "sedes" && (
-          <CrudSedes token={token} sedes={sedes} onSaved={reload} canEditDelete={isAdmin} />
-        )}
-        {tab === "salas" && (
-          <CrudSalas token={token} sedes={sedes} salas={salas} onSaved={reload} canEditDelete={isAdmin} />
-        )}
-        {tab === "consultorios" && (
-          <CrudConsultorios
-            token={token}
-            sedes={sedes}
-            salas={salas}
-            consultorios={consultorios}
-            onSaved={reload}
-            canEditDelete={isAdmin}
+        <Routes>
+          <Route path="/" element={<Navigate to="dashboard" replace />} />
+          <Route
+            path="dashboard"
+            element={
+              token ? <AdminDashboard token={token} medicos={medicos} sedes={sedes} salas={salas} /> : null
+            }
           />
-        )}
-        {tab === "pantallas" && (
-          <CrudPantallas token={token} pantallas={pantallas} onSaved={reload} canEditDelete={isAdmin} />
-        )}
-        {tab === "medicos" && (
-          <CrudMedicos token={token} medicos={medicos} onSaved={reload} canEditDelete={isAdmin} />
-        )}
-        {tab === "usuarios" && (
-          <CrudUsuarios
-            token={token}
-            medicos={medicos}
-            usuarios={usuarios}
-            onSaved={reload}
-            canEditDelete={isAdmin}
-            canCreateUser={isAdmin}
+          <Route
+            path="sedes"
+            element={<CrudSedes token={token!} sedes={sedes} onSaved={reload} canEditDelete={isAdmin} />}
           />
-        )}
-        {tab === "auditoria" && token && <AdminAuditoria token={token} />}
+          <Route
+            path="salas"
+            element={<CrudSalas token={token!} sedes={sedes} salas={salas} onSaved={reload} canEditDelete={isAdmin} />}
+          />
+          <Route
+            path="consultorios"
+            element={
+              <CrudConsultorios
+                token={token!}
+                sedes={sedes}
+                salas={salas}
+                consultorios={consultorios}
+                onSaved={reload}
+                canEditDelete={isAdmin}
+              />
+            }
+          />
+          <Route
+            path="pantallas"
+            element={<CrudPantallas token={token!} pantallas={pantallas} onSaved={reload} canEditDelete={isAdmin} />}
+          />
+          <Route
+            path="medicos"
+            element={<CrudMedicos token={token!} medicos={medicos} onSaved={reload} canEditDelete={isAdmin} />}
+          />
+          <Route
+            path="usuarios"
+            element={
+              <CrudUsuarios
+                variant="llamador"
+                token={token!}
+                medicos={medicos}
+                usuarios={usuarios}
+                onSaved={reload}
+                canEditDelete={isAdmin}
+                canCreateUser={isAdmin}
+              />
+            }
+          />
+          <Route
+            path="digiturno/usuarios"
+            element={
+              <CrudUsuarios
+                variant="digiturno"
+                token={token!}
+                medicos={medicos}
+                usuarios={usuarios}
+                onSaved={reload}
+                canEditDelete={isAdmin}
+                canCreateUser={isAdmin}
+              />
+            }
+          />
+          <Route path="auditoria" element={token ? <AdminAuditoria token={token} /> : null} />
+          <Route
+            path="digiturno/*"
+            element={
+              token ? <DigiturnoAdminRoutes token={token} sedes={sedes} salas={salas} /> : <Navigate to="/login" replace />
+            }
+          />
+        </Routes>
       </main>
     </div>
   );
@@ -158,7 +221,28 @@ const DELETE_CONFIRM = "¿Estás seguro de que deseas eliminar este registro?";
 
 const PAGE_SIZE = 25;
 
-const STANDARD_USER_ROLES = ["ADMIN", "GESTOR", "MEDICO", "PANTALLA"] as const;
+const LLAMADOR_USER_ROLES = ["ADMIN", "GESTOR", "MEDICO", "PANTALLA"] as const;
+const DIGITURNO_USER_ROLES = ["ADMIN", "RECEPCION", "FACTURACION", "PANTALLA"] as const;
+
+const SHARED_USER_ROLES = new Set<string>(["ADMIN", "PANTALLA"]);
+
+function usuarioRolBadge(rol: string, variant: "llamador" | "digiturno") {
+  if (SHARED_USER_ROLES.has(rol)) {
+    return (
+      <span className="inline-flex rounded-full bg-violet-50 px-2.5 py-0.5 text-xs font-semibold text-violet-800 ring-1 ring-violet-100">
+        {rol} · Compartido
+      </span>
+    );
+  }
+  if (variant === "digiturno" && (rol === "RECEPCION" || rol === "FACTURACION")) {
+    return (
+      <span className="inline-flex rounded-full bg-rose-50 px-2.5 py-0.5 text-xs font-semibold text-rose-700 ring-1 ring-rose-100">
+        {rol}
+      </span>
+    );
+  }
+  return <span className="text-slate-800">{rol}</span>;
+}
 
 function normalizeSearchText(value: string): string {
   return value
@@ -960,7 +1044,11 @@ function CrudPantallas({
   const onCreate = async (e: FormEvent) => {
     e.preventDefault();
     try {
-      await api.admin.createPantalla(token, { nombre, codigo, activo: true });
+      await api.admin.createPantalla(token, {
+        nombre,
+        codigo,
+        activo: true,
+      });
       setNombre("");
       setCodigo("");
       setCreateOpen(false);
@@ -1222,9 +1310,10 @@ function CrudMedicos({
   );
 }
 
-type UsuarioRol = "ADMIN" | "GESTOR" | "MEDICO" | "PANTALLA";
+type UsuarioRol = "ADMIN" | "GESTOR" | "MEDICO" | "PANTALLA" | "RECEPCION" | "FACTURACION";
 
 function CrudUsuarios({
+  variant = "llamador",
   token,
   medicos,
   usuarios,
@@ -1232,6 +1321,7 @@ function CrudUsuarios({
   canEditDelete,
   canCreateUser,
 }: {
+  variant?: "llamador" | "digiturno";
   token: string;
   medicos: Medico[];
   usuarios: Usuario[];
@@ -1239,6 +1329,8 @@ function CrudUsuarios({
   canEditDelete: boolean;
   canCreateUser: boolean;
 }) {
+  const moduleRoles = variant === "digiturno" ? DIGITURNO_USER_ROLES : LLAMADOR_USER_ROLES;
+  const defaultCreateRol: UsuarioRol = variant === "digiturno" ? "RECEPCION" : "MEDICO";
   const [createOpen, setCreateOpen] = useState(false);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -1258,10 +1350,15 @@ function CrudUsuarios({
   const openCreate = () => {
     setUsername("");
     setPassword("");
-    setRol("MEDICO");
+    setRol(defaultCreateRol);
     setMedicoId("");
     setCreateError(null);
     setCreateOpen(true);
+  };
+
+  const formatRolLabel = (r: string) => {
+    if (SHARED_USER_ROLES.has(r)) return `${r} (Compartido)`;
+    return r;
   };
 
   const onCreate = async (e: FormEvent) => {
@@ -1342,16 +1439,18 @@ function CrudUsuarios({
     return map;
   }, [medicos]);
 
-  const roleOptions = useMemo(() => {
-    const fromData = usuarios.map((u) => u.rol).filter(Boolean);
-    return [...new Set([...STANDARD_USER_ROLES, ...fromData])].sort((a, b) => a.localeCompare(b));
-  }, [usuarios]);
+  const roleOptions = useMemo(() => [...moduleRoles].sort((a, b) => a.localeCompare(b)), [moduleRoles]);
 
   const filtersActive = searchQuery.trim() !== "" || selectedRole !== "";
 
+  const usuariosModulo = useMemo(
+    () => usuarios.filter((u) => (moduleRoles as readonly string[]).includes(u.rol)),
+    [usuarios, moduleRoles],
+  );
+
   const filteredUsuarios = useMemo(() => {
     const q = normalizeSearchText(searchQuery);
-    return usuarios.filter((u) => {
+    return usuariosModulo.filter((u) => {
       if (selectedRole && u.rol !== selectedRole) return false;
       if (!q) return true;
       const matchesUsername = normalizeSearchText(u.username).includes(q);
@@ -1360,7 +1459,7 @@ function CrudUsuarios({
       const matchesMedico = normalizeSearchText(medicoNombre || "-").includes(q);
       return matchesUsername || matchesMedico;
     });
-  }, [usuarios, searchQuery, selectedRole, medicoNombreById]);
+  }, [usuariosModulo, searchQuery, selectedRole, medicoNombreById]);
 
   const { pageItems, totalFiltered, totalPages, safePage, startItem, endItem } = usePaginatedSlice(
     filteredUsuarios,
@@ -1400,8 +1499,12 @@ function CrudUsuarios({
 
   return (
     <CrudSection
-      title="Usuarios"
-      description="Cuentas de acceso al sistema."
+      title={variant === "digiturno" ? "Usuarios Digiturno" : "Usuarios"}
+      description={
+        variant === "digiturno"
+          ? "Recepción, facturación y roles compartidos (ADMIN, PANTALLA)."
+          : "Cuentas de acceso al Llamador de Pacientes (ADMIN y PANTALLA son compartidos)."
+      }
       onNew={openCreate}
       newLabel="Nuevo usuario"
       showNew={canCreateUser}
@@ -1424,7 +1527,7 @@ function CrudUsuarios({
           <option value="">Todos los roles</option>
           {roleOptions.map((r) => (
             <option key={r} value={r}>
-              {r}
+              {formatRolLabel(r)}
             </option>
           ))}
         </select>
@@ -1455,8 +1558,8 @@ function CrudUsuarios({
         rows={pageItems.map((u) => [
           u.id,
           u.username,
-          u.rol,
-          medicos.find((m) => m.id === u.medico_id)?.nombre ?? "-",
+          usuarioRolBadge(u.rol, variant),
+          variant === "digiturno" ? "—" : medicos.find((m) => m.id === u.medico_id)?.nombre ?? "-",
           u.activo ? "Sí" : "No",
           ...actionsCell(canEditDelete, `actions-${u.id}`, () => openEdit(u), () => onDelete(u.id)),
         ])}
@@ -1491,13 +1594,24 @@ function CrudUsuarios({
             value={rol}
             onChange={(e) => setRol(e.target.value as UsuarioRol)}
           >
-            <option value="MEDICO">MEDICO</option>
-            <option value="PANTALLA">PANTALLA</option>
-            <option value="GESTOR">GESTOR</option>
-            <option value="ADMIN">ADMIN</option>
+            {variant === "llamador" ? (
+              <>
+                <option value="MEDICO">MEDICO</option>
+                <option value="PANTALLA">PANTALLA (Compartido)</option>
+                <option value="GESTOR">GESTOR</option>
+                <option value="ADMIN">ADMIN (Compartido)</option>
+              </>
+            ) : (
+              <>
+                <option value="RECEPCION">RECEPCION</option>
+                <option value="FACTURACION">FACTURACION</option>
+                <option value="ADMIN">ADMIN (Compartido)</option>
+                <option value="PANTALLA">PANTALLA (Compartido)</option>
+              </>
+            )}
           </select>
         </FieldLabel>
-        {rol === "MEDICO" && (
+        {variant === "llamador" && rol === "MEDICO" && (
           <FieldLabel>
             Médico asociado
             <select className={inputClass()} value={medicoId} onChange={(e) => setMedicoId(Number(e.target.value))} required>
@@ -1528,13 +1642,24 @@ function CrudUsuarios({
             value={editRol}
             onChange={(e) => setEditRol(e.target.value as UsuarioRol)}
           >
-            <option value="MEDICO">MEDICO</option>
-            <option value="PANTALLA">PANTALLA</option>
-            <option value="GESTOR">Gestor</option>
-            <option value="ADMIN">ADMIN</option>
+            {variant === "llamador" ? (
+              <>
+                <option value="MEDICO">MEDICO</option>
+                <option value="PANTALLA">PANTALLA (Compartido)</option>
+                <option value="GESTOR">GESTOR</option>
+                <option value="ADMIN">ADMIN (Compartido)</option>
+              </>
+            ) : (
+              <>
+                <option value="RECEPCION">RECEPCION</option>
+                <option value="FACTURACION">FACTURACION</option>
+                <option value="ADMIN">ADMIN (Compartido)</option>
+                <option value="PANTALLA">PANTALLA (Compartido)</option>
+              </>
+            )}
           </select>
         </FieldLabel>
-        {editRol === "MEDICO" && (
+        {variant === "llamador" && editRol === "MEDICO" && (
           <FieldLabel>
             Médico asociado
             <select className={inputClass()} value={editMedicoId} onChange={(e) => setEditMedicoId(Number(e.target.value))} required>

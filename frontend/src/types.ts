@@ -1,4 +1,6 @@
-export type Rol = "ADMIN" | "GESTOR" | "MEDICO" | "PANTALLA";
+export type Rol = "ADMIN" | "GESTOR" | "MEDICO" | "PANTALLA" | "RECEPCION" | "FACTURACION";
+
+export type ModoVisualizacion = "LLAMADOR" | "DIGITURNO" | "AMBOS";
 
 export interface AuditoriaRow {
   id: number;
@@ -71,6 +73,7 @@ export interface Pantalla {
   nombre: string;
   codigo: string;
   activo: boolean;
+  modo_visualizacion?: ModoVisualizacion;
 }
 
 export interface Medico {
@@ -200,11 +203,224 @@ export interface PatientCallEvent {
   play_audio?: boolean;
 }
 
+export interface DigiturnoLlamadoEvent {
+  type: "digiturno_llamado";
+  turno_id: number;
+  codigo_ficha: string;
+  ventanilla_numero: string;
+  paciente_nombre: string | null;
+  prioridad_nombre: string;
+  fecha_expiracion_tv: string;
+  event_id?: string;
+  timestamp?: number;
+}
+
+export interface DigiturnoColaEvent {
+  type: "digiturno_cola_actualizada";
+  sala_id: number;
+}
+
+export interface PantallaModoEvent {
+  type: "pantalla_modo_actualizado";
+  codigo: string;
+  sala_id?: number;
+  modo_visualizacion: ModoVisualizacion;
+}
+
 export type ScreenWsMessage =
   | PatientCallEvent
+  | DigiturnoLlamadoEvent
+  | DigiturnoColaEvent
+  | PantallaModoEvent
   | { type: "idle" }
   | { type: "ping" }
   | { type: "pong" };
+
+export interface DigiturnoPrioridad {
+  id: number;
+  nombre: string;
+  nivel_prioridad: number;
+  activo: boolean;
+}
+
+export interface DigiturnoLetra {
+  id: number;
+  sede_id?: number | null;
+  letra: string;
+  nombre_eps: string;
+  activo: boolean;
+  sede_nombre?: string;
+}
+
+export interface DigiturnoLetraMini {
+  id: number;
+  letra: string;
+  nombre_eps: string;
+}
+
+export interface DigiturnoVentanillaAsignacion {
+  id: number;
+  numero: string;
+  descripcion?: string | null;
+  letras_asignadas: DigiturnoLetraMini[];
+}
+
+export interface DigiturnoAsignacionVentanillas {
+  letras_catalogo: DigiturnoLetraMini[];
+  ventanillas: DigiturnoVentanillaAsignacion[];
+}
+
+export interface DigiturnoVentanillaResumenAsignacion {
+  id: number;
+  numero: string;
+  descripcion?: string | null;
+  letras: DigiturnoLetraMini[];
+}
+
+export interface DigiturnoSalaAsignacionResumen {
+  sala_id: number;
+  sala_nombre: string;
+  total_ventanillas: number;
+  ventanillas: DigiturnoVentanillaResumenAsignacion[];
+}
+
+export interface DigiturnoSedeAsignacionResumen {
+  sede_id: number;
+  sede_nombre: string;
+  total_ventanillas: number;
+  salas: DigiturnoSalaAsignacionResumen[];
+}
+
+export interface DigiturnoAsignacionResumenTotales {
+  total_sedes: number;
+  total_salas: number;
+  total_ventanillas: number;
+  ventanillas_configuradas: number;
+  ventanillas_pendientes: number;
+  total_letras_activas: number;
+}
+
+export interface DigiturnoAsignacionResumen {
+  totales: DigiturnoAsignacionResumenTotales;
+  sedes: DigiturnoSedeAsignacionResumen[];
+}
+
+export interface DigiturnoColaFacturacion {
+  turnos: DigiturnoTurno[];
+  letras_asignadas: DigiturnoLetraMini[];
+  sin_letras_asignadas: boolean;
+}
+
+export interface DigiturnoVentanilla {
+  id: number;
+  sala_id: number;
+  numero: string;
+  descripcion?: string | null;
+  activo: boolean;
+  usuario_actual_username?: string | null;
+}
+
+export interface DigiturnoVentanillaDestino {
+  id: number;
+  numero: string;
+  descripcion?: string | null;
+}
+
+export interface DigiturnoSalaDestino {
+  sala_id: number;
+  sala_nombre: string;
+  ventanillas: DigiturnoVentanillaDestino[];
+}
+
+export interface DigiturnoDestinosReasignacion {
+  sede_id: number;
+  sede_nombre: string;
+  salas: DigiturnoSalaDestino[];
+}
+
+export interface DigiturnoTurno {
+  id: number;
+  sede_id: number;
+  sala_id: number;
+  letra_id: number;
+  prioridad_id: number;
+  fecha_operacion: string;
+  numero_ficha: number;
+  codigo_ficha: string;
+  paciente_cedula: string;
+  paciente_nombre: string | null;
+  ventanilla_id: number | null;
+  estado: string;
+  fecha_recepcion: string;
+  fecha_llamado_fact?: string | null;
+  fecha_inicio_fact?: string | null;
+  fecha_fin_fact?: string | null;
+  prioridad_nombre?: string;
+  letra?: string;
+  nombre_eps?: string;
+  ventanilla_numero?: string | null;
+  minutos_espera?: number | null;
+  observaciones?: string | null;
+}
+
+export interface CitaCncitConsulta {
+  hora: string;
+  estado?: string | null;
+  medico?: string | null;
+  especialidad?: string | null;
+  fecha?: string;
+  servicio?: string | null;
+}
+
+export interface PacienteDigiturnoConsulta {
+  encontrado: boolean;
+  cedula: string;
+  tipo_documento?: string | null;
+  paciente_nombre?: string | null;
+  nombre_completo: string | null;
+  sexo?: string | null;
+  citas: CitaCncitConsulta[];
+  tiene_cita_hoy?: boolean;
+  detalle_cita?: { hora?: string; estado?: string; nombre?: string } | null;
+}
+
+export interface PantallaDigiturnoEstado {
+  modo_visualizacion: ModoVisualizacion;
+  llamado_activo: {
+    turno_id: number;
+    codigo_ficha: string;
+    ventanilla_numero: string;
+    paciente_nombre: string | null;
+    prioridad_nombre: string;
+    fecha_expiracion_tv: string;
+  } | null;
+  ultimos_llamados: {
+    codigo_ficha: string;
+    ventanilla_numero: string | null;
+    paciente_nombre: string | null;
+    prioridad_nombre: string;
+    fecha_llamado_fact: string | null;
+  }[];
+  en_espera_count: number;
+}
+
+export interface DigiturnoEstadisticas {
+  fecha_inicio: string;
+  fecha_fin: string;
+  total_emitidos: number;
+  total_facturados: number;
+  total_medico: number;
+  total_no_presentado: number;
+  total_anulados: number;
+  promedio_espera_recepcion_a_llamado_min: number | null;
+  promedio_atencion_facturacion_min: number | null;
+  promedio_espera_fact_a_medico_min: number | null;
+  promedio_ciclo_total_min: number | null;
+  por_letra: { etiqueta?: string; detalle?: string; total?: number }[];
+  por_prioridad: { etiqueta?: string; total?: number }[];
+  por_ventanilla: { etiqueta?: string; total?: number }[];
+  por_hora: { etiqueta?: string; total?: number }[];
+}
 
 export interface ScreenStatusEvent {
   type: "screen_status";

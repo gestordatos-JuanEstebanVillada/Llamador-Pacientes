@@ -35,6 +35,8 @@ interface SalaWsOptions {
   sessionStartedAtMs: number;
   onRegisterIncomingCall: (event: PatientCallEvent, fromHistorySync: boolean) => void;
   onIdle: () => void;
+  onAuxiliaryMessage?: (msg: ScreenWsMessage) => void;
+  listenPatientCalls?: boolean;
 }
 
 export function useSalaWebSocket({
@@ -44,6 +46,8 @@ export function useSalaWebSocket({
   sessionStartedAtMs,
   onRegisterIncomingCall,
   onIdle,
+  onAuxiliaryMessage,
+  listenPatientCalls = true,
 }: SalaWsOptions) {
   const [status, setStatus] = useState<"idle" | "connecting" | "connected" | "reconnecting">("idle");
   const [browserOnline, setBrowserOnline] = useState(
@@ -63,8 +67,12 @@ export function useSalaWebSocket({
 
   const onRegisterRef = useRef(onRegisterIncomingCall);
   const onIdleRef = useRef(onIdle);
+  const onAuxRef = useRef(onAuxiliaryMessage);
   onRegisterRef.current = onRegisterIncomingCall;
   onIdleRef.current = onIdle;
+  onAuxRef.current = onAuxiliaryMessage;
+  const listenPatientCallsRef = useRef(listenPatientCalls);
+  listenPatientCallsRef.current = listenPatientCalls;
 
   const clearHeartbeat = useCallback(() => {
     if (heartbeatIntervalRef.current !== undefined) {
@@ -220,12 +228,16 @@ export function useSalaWebSocket({
             return;
           }
           if (msg.type === "patient_call") {
-            const fromHistorySync = msg.play_audio === false;
-            onRegisterRef.current(msg, fromHistorySync);
+            if (listenPatientCallsRef.current) {
+              const fromHistorySync = msg.play_audio === false;
+              onRegisterRef.current(msg, fromHistorySync);
+            }
           } else if (msg.type === "idle") {
             onIdleRef.current();
           } else if (msg.type === "ping") {
             ws.send("ping");
+          } else {
+            onAuxRef.current?.(msg);
           }
         } catch {
           /* ignore */

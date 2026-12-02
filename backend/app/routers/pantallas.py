@@ -1,11 +1,12 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.auth.deps import require_pantalla
+from app.auth.deps import get_current_user, require_pantalla
 from app.config import get_settings
 from app.database import get_db
 from app.models.entities import Sala, Usuario
-from app.schemas.common import CurrentCallOut, MessageOut
+from app.schemas.common import CurrentCallOut, MessageOut, PantallaModoUpdate, PantallaOut
+from app.services import pantalla_service as pant_svc
 from app.services.call_service import (
     clear_active_calls_for_sala,
     get_pending_calls_for_sala,
@@ -36,6 +37,28 @@ def _get_sala_or_404(db: Session, sala_id: int) -> Sala:
     if not sala:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sala no encontrada")
     return sala
+
+
+@router.patch("/{identificador}/modo", response_model=PantallaOut)
+async def actualizar_modo_pantalla(
+    identificador: str,
+    body: PantallaModoUpdate,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(get_current_user),
+):
+    if user.rol not in ("ADMIN", "GESTOR", "PANTALLA"):
+        raise HTTPException(status_code=403, detail="Acceso denegado")
+    try:
+        modo = body.resolved_modo()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    try:
+        pantalla = await pant_svc.apply_modo_visualizacion(db, identificador, modo, user)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    return pantalla
 
 
 @router.get("/{sala_id}/pendientes", response_model=list[CurrentCallOut])

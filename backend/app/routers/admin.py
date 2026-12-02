@@ -172,7 +172,11 @@ def delete_sede(sede_id: int, db: Session = Depends(get_db), _=Depends(require_a
 
 @router.get("/salas", response_model=list[SalaOut])
 def list_salas(sede_id: int | None = None, db: Session = Depends(get_db), _=Depends(require_admin_panel)):
-    q = db.query(Sala).filter(Sala.activo == 1)
+    q = (
+        db.query(Sala)
+        .join(Sede, Sala.sede_id == Sede.id)
+        .filter(Sala.activo == 1, Sede.activo == 1)
+    )
     if sede_id is not None:
         q = q.filter(Sala.sede_id == sede_id)
     return q.order_by(Sala.nombre).all()
@@ -325,6 +329,7 @@ async def create_pantalla(
         codigo=body.codigo,
         activo=_bool_to_int(body.activo),
         fecha_creacion=datetime.utcnow(),
+        modo_visualizacion=body.modo_visualizacion,
     )
     db.add(row)
     db.flush()
@@ -350,6 +355,7 @@ def update_pantalla(
     row.nombre = body.nombre
     row.codigo = body.codigo
     row.activo = _bool_to_int(body.activo)
+    row.modo_visualizacion = body.modo_visualizacion
     db.commit()
     db.refresh(row)
     return row
@@ -438,7 +444,7 @@ async def create_usuario(
         raise HTTPException(status_code=400, detail="MEDICO requiere medico_id")
     if body.rol == "PANTALLA" and body.medico_id:
         raise HTTPException(status_code=400, detail="PANTALLA no debe tener medico_id")
-    if body.rol in ("ADMIN", "GESTOR", "PANTALLA") and body.medico_id:
+    if body.rol in ("ADMIN", "GESTOR", "PANTALLA", "RECEPCION", "FACTURACION") and body.medico_id:
         raise HTTPException(status_code=400, detail="Este rol no debe tener medico_id")
     medico_id = body.medico_id if body.rol == "MEDICO" else None
     row = Usuario(
@@ -489,7 +495,7 @@ def update_usuario(
         row.password_hash = hash_password(body.password)
     if body.rol is not None:
         row.rol = body.rol
-        if body.rol in ("ADMIN", "GESTOR", "PANTALLA"):
+        if body.rol in ("ADMIN", "GESTOR", "PANTALLA", "RECEPCION", "FACTURACION"):
             row.medico_id = None
     if body.medico_id is not None:
         row.medico_id = body.medico_id

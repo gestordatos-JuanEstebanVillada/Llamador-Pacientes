@@ -33,12 +33,25 @@ export function formatLongDateFromIso(isoDate: string): string {
   return formatted.charAt(0).toUpperCase() + formatted.slice(1);
 }
 
-/** Timestamps naive UTC del backend → hora Colombia AM/PM. */
+/** Timestamps naive UTC del backend (llamadas médicas) → hora Colombia AM/PM. */
 export function parseBackendUtc(iso: string): Date {
-  if (iso.endsWith("Z") || /[+-]\d{2}:\d{2}$/.test(iso)) {
-    return new Date(iso);
+  const normalized = iso.trim().replace(" ", "T");
+  if (normalized.endsWith("Z") || /[+-]\d{2}:?\d{2}$/.test(normalized)) {
+    return new Date(normalized);
   }
-  return new Date(`${iso.replace(" ", "T")}Z`);
+  return new Date(`${normalized}Z`);
+}
+
+/**
+ * Digiturno / Recepción: TIMESTAMP naive guardado como hora de pared en Colombia (no UTC).
+ * Si el ISO ya trae offset (p. ej. -05:00) o Z, se respeta tal cual.
+ */
+export function parseDigiturnoTimestamp(iso: string): Date {
+  const normalized = iso.trim().replace(" ", "T");
+  if (normalized.endsWith("Z") || /[+-]\d{2}:?\d{2}$/.test(normalized)) {
+    return new Date(normalized);
+  }
+  return new Date(`${normalized}-05:00`);
 }
 
 export function formatTimeBogota(iso: string): string {
@@ -48,6 +61,16 @@ export function formatTimeBogota(iso: string): string {
     minute: "2-digit",
     hour12: true,
   }).format(parseBackendUtc(iso));
+}
+
+/** Hora de emisión de ficha en Recepción (America/Bogota, 12 h). */
+export function formatDigiturnoTimeBogota(iso: string): string {
+  return new Intl.DateTimeFormat("es-CO", {
+    timeZone: BOGOTA_TZ,
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  }).format(parseDigiturnoTimestamp(iso));
 }
 
 export function formatHourLabelBogota(hour: number): string {

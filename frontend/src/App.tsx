@@ -9,6 +9,8 @@ import MedicoCallPage from "./pages/medico/MedicoCallPage";
 import MedicoSetupPage from "./pages/medico/MedicoSetupPage";
 import PantallaSetupPage from "./pages/pantalla/PantallaSetupPage";
 import PantallaViewPage from "./pages/pantalla/PantallaViewPage";
+import FacturacionPage from "./pages/facturacion/FacturacionPage";
+import RecepcionPage from "./pages/recepcion/RecepcionPage";
 
 export default function App() {
   return (
@@ -30,7 +32,7 @@ export default function App() {
         <Route
           path="/medico/setup"
           element={
-            <RequireAuth roles={["MEDICO", "ADMIN"]}>
+            <RequireAuth roles={["MEDICO", "ADMIN", "GESTOR"]}>
               <MedicoSetupPage />
             </RequireAuth>
           }
@@ -38,7 +40,7 @@ export default function App() {
         <Route
           path="/medico/call"
           element={
-            <RequireAuth roles={["MEDICO", "ADMIN"]}>
+            <RequireAuth roles={["MEDICO", "ADMIN", "GESTOR"]}>
               <MedicoCallPage />
             </RequireAuth>
           }
@@ -48,7 +50,7 @@ export default function App() {
         <Route
           path="/pantalla/setup"
           element={
-            <RequireAuth roles={["PANTALLA", "ADMIN"]}>
+            <RequireAuth roles={["PANTALLA", "ADMIN", "GESTOR"]}>
               <PantallaSetupPage />
             </RequireAuth>
           }
@@ -56,13 +58,30 @@ export default function App() {
         <Route
           path="/pantalla/view"
           element={
-            <RequireAuth roles={["PANTALLA", "ADMIN"]}>
+            <RequireAuth roles={["PANTALLA", "ADMIN", "GESTOR"]}>
               <PantallaViewPage />
             </RequireAuth>
           }
         />
         <Route path="/pantalla" element={<Navigate to="/pantalla/setup" replace />} />
         <Route path="/pantalla/*" element={<Navigate to="/pantalla/setup" replace />} />
+
+        <Route
+          path="/recepcion"
+          element={
+            <RequireAuth roles={["RECEPCION", "ADMIN"]}>
+              <RecepcionPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/facturacion"
+          element={
+            <RequireAuth roles={["FACTURACION", "ADMIN"]}>
+              <FacturacionPage />
+            </RequireAuth>
+          }
+        />
 
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>

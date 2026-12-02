@@ -1,17 +1,30 @@
 import type { Rol } from "../types";
 
-export function routeAfterLogin(rol: Rol): string {
+/** Ruta principal del usuario según rol (con config opcional de médico/pantalla). */
+export function getDefaultRouteByRole(
+  rol: Rol,
+  hasMedicoConfig = false,
+  hasPantallaConfig = false,
+): string {
   switch (rol) {
+    case "RECEPCION":
+      return "/recepcion";
+    case "FACTURACION":
+      return "/facturacion";
+    case "MEDICO":
+      return hasMedicoConfig ? "/medico/call" : "/medico/setup";
+    case "PANTALLA":
+      return hasPantallaConfig ? "/pantalla/view" : "/pantalla/setup";
     case "ADMIN":
     case "GESTOR":
       return "/admin";
-    case "MEDICO":
-      return "/medico/setup";
-    case "PANTALLA":
-      return "/pantalla/setup";
     default:
       return "/login";
   }
+}
+
+export function routeAfterLogin(rol: Rol): string {
+  return getDefaultRouteByRole(rol, false, false);
 }
 
 export function defaultRouteForSession(
@@ -20,8 +33,5 @@ export function defaultRouteForSession(
   hasPantallaConfig: boolean,
 ): string {
   if (!rol) return "/login";
-  if (rol === "ADMIN" || rol === "GESTOR") return "/admin";
-  if (rol === "MEDICO") return hasMedicoConfig ? "/medico/call" : "/medico/setup";
-  if (rol === "PANTALLA") return hasPantallaConfig ? "/pantalla/view" : "/pantalla/setup";
-  return "/login";
+  return getDefaultRouteByRole(rol, hasMedicoConfig, hasPantallaConfig);
 }

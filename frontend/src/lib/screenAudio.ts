@@ -21,7 +21,20 @@ function abortPendingSpeech(): void {
 const MAX_TTS_PASSES = 2;
 
 /** Velocidad TTS (ligeramente por debajo del estándar para mayor claridad). */
-const TTS_SPEECH_RATE = 0.88;
+const TTS_SPEECH_RATE = 0.95;
+
+/** Retención global para evitar GC de Chrome/Edge cortando la locución. */
+declare global {
+  interface Window {
+    __activeUtterance?: SpeechSynthesisUtterance;
+  }
+}
+
+export async function resumeAudioContext(ctx: AudioContext): Promise<void> {
+  if (ctx.state === "suspended") {
+    await ctx.resume();
+  }
+}
 
 const PREFERRED_SPANISH_VOICE_LANGS = ["es-co", "es-us", "es-mx", "es-419"] as const;
 
@@ -85,13 +98,16 @@ export function playDingDong(ctx: AudioContext): void {
     osc.start(start);
     osc.stop(start + duration + 0.05);
   };
-  playTone(660, t0, 0.35);
-  playTone(880, t0 + 0.45, 0.45);
+  playTone(659, t0, 0.38);
+  playTone(523, t0 + 0.48, 0.42);
 }
+
+/** Pausa entre ding-dong y voz TTS en Digiturno. */
+export const DIGITURNO_CHIME_TO_SPEECH_MS = 650;
 
 export function playDingDongAsync(ctx: AudioContext): Promise<void> {
   return new Promise((resolve) => {
-    void ctx.resume();
+    void resumeAudioContext(ctx);
 
     const finishWebAudioChime = () => {
       playDingDong(ctx);
@@ -159,10 +175,14 @@ export function speakPatientCallAsync(paciente: string, consultorio: string): Pr
       utter.lang = utteranceLang;
       if (voice) utter.voice = voice;
       utter.rate = TTS_SPEECH_RATE;
+      utter.volume = 1;
+      utter.pitch = 1;
+      window.__activeUtterance = utter;
 
       const onUtteranceDone = () => {
         if (utteranceEnded) return;
         utteranceEnded = true;
+        if (window.__activeUtterance === utter) window.__activeUtterance = undefined;
         if (generation !== activeSpeechGeneration) return finish();
 
         passesCompleted += 1;
@@ -191,4 +211,87 @@ export function speakPatientCallAsync(paciente: string, consultorio: string): Pr
 
 export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function spellFichaForSpeech(codigoFicha: string): string {
+  const raw = codigoFicha.trim().toUpperCase();
+  const match = raw.match(/^([A-ZÁÉÍÓÚÑ]+)(\d+)$/);
+  if (!match) return raw.split("").join(", ");
+  const letters = match[1].split("").join(", ");
+  const digits = match[2].split("").join(", ");
+  return `${letters}, ${digits}`;
+}
+
+export function buildDigiturnoSpeechPhrase(codigoFicha: string, ventanilla: string): string {
+  const ficha = spellFichaForSpeech(codigoFicha);
+  const vent = normalizeForTTS(ventanilla);
+  return `Ficha ${ficha}... pasar a ventanilla ${vent}.`;
+}
+
+/** Voz TTS de ficha Digiturno (ding-dong debe ejecutarse antes en la cola de audio). */
+export async function speakDigiturnoCallAsync(codigoFicha: string, ventanillaNumero: string): Promise<void> {
+  if (!("speechSynthesis" in window)) return;
+  const text = buildDigiturnoSpeechPhrase(codigoFicha, ventanillaNumero);
+  await speakPlainTextAsync(text);
+}
+
+function speakPlainTextAsync(text: string): Promise<void> {
+  abortPendingSpeech();
+  const generation = ++activeSpeechGeneration;
+  const synth = window.speechSynthesis;
+  synth.cancel();
+  synth.resume();
+  const voice = pickSpanishVoice(synth);
+  const utteranceLang = voice?.lang ?? DEFAULT_TTS_LANG;
+
+  return new Promise((resolve) => {
+    let passesCompleted = 0;
+    let pauseTimer: number | null = null;
+    let finished = false;
+
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      if (pendingSpeechAbort === finish) pendingSpeechAbort = null;
+      if (pauseTimer !== null) window.clearTimeout(pauseTimer);
+      resolve();
+    };
+
+    pendingSpeechAbort = finish;
+
+    const runPass = () => {
+      if (finished || generation !== activeSpeechGeneration) return finish();
+      if (passesCompleted >= MAX_TTS_PASSES) return finish();
+
+      let utteranceEnded = false;
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = utteranceLang;
+      if (voice) utter.voice = voice;
+      utter.rate = TTS_SPEECH_RATE;
+
+      const onUtteranceDone = () => {
+        if (utteranceEnded) return;
+        utteranceEnded = true;
+        if (generation !== activeSpeechGeneration) return finish();
+        passesCompleted += 1;
+        if (passesCompleted >= MAX_TTS_PASSES) return finish();
+        pauseTimer = window.setTimeout(() => {
+          pauseTimer = null;
+          if (generation !== activeSpeechGeneration) return finish();
+          runPass();
+        }, TTS_REPEAT_PAUSE_MS);
+      };
+
+      utter.onend = onUtteranceDone;
+      utter.onerror = onUtteranceDone;
+      synth.resume();
+      synth.speak(utter);
+    };
+
+    pauseTimer = window.setTimeout(() => {
+      pauseTimer = null;
+      if (generation !== activeSpeechGeneration) return finish();
+      runPass();
+    }, POST_CANCEL_DELAY_MS);
+  });
 }

@@ -59,7 +59,50 @@ def require_pantalla(user: Usuario = Depends(get_current_user)) -> Usuario:
     return user
 
 
+def require_pantalla_panel(user: Usuario = Depends(get_current_user)) -> Usuario:
+    if user.rol not in ("PANTALLA", "ADMIN", "GESTOR"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Acceso denegado")
+    return user
+
+
 def require_location_reader(user: Usuario = Depends(get_current_user)) -> Usuario:
-    if user.rol not in ("ADMIN", "MEDICO", "PANTALLA"):
+    if user.rol not in (
+        "ADMIN",
+        "GESTOR",
+        "MEDICO",
+        "PANTALLA",
+        "RECEPCION",
+        "FACTURACION",
+    ):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Acceso denegado")
+    return user
+
+
+def require_recepcion(user: Usuario = Depends(get_current_user)) -> Usuario:
+    if user.rol not in ("RECEPCION", "ADMIN"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Se requiere rol RECEPCION")
+    return user
+
+
+def require_facturacion(user: Usuario = Depends(get_current_user)) -> Usuario:
+    if user.rol not in ("FACTURACION", "ADMIN"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Se requiere rol FACTURACION")
+    return user
+
+
+def require_digiturno_catalog_write(user: Usuario = Depends(get_current_user)) -> Usuario:
+    if user.rol not in ("ADMIN", "GESTOR"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Se requiere rol ADMIN o GESTOR")
+    return user
+
+
+def require_digiturno_read(user: Usuario = Depends(get_current_user)) -> Usuario:
+    if user.rol not in (
+        "ADMIN",
+        "GESTOR",
+        "RECEPCION",
+        "FACTURACION",
+        "PANTALLA",
+    ):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Acceso denegado")
     return user

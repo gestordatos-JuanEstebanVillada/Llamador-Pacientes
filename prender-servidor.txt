@@ -1,72 +1,102 @@
 ================================================================================
-LLAMADOR — CÓMO PRENDER EL SERVIDOR
+LLAMADOR + DIGITURNO — CÓMO PRENDER TODO Y PROBARLO
 ================================================================================
+Proyecto: c:\Users\Liga Cancer\Desktop\Llamador
 
 Requisitos previos
 ------------------
-- Oracle con tablas LLAMADOR_* creadas (ver db.txt).
-- Archivo backend/.env con conexión a Oracle, JWT, CORS, etc.
-- Python 3.11+ y Node.js 18+ (desarrollo local).
-- Docker y Docker Compose (producción con contenedores).
+1) Oracle accesible (red/VPN si aplica) con:
+   - Esquema LLAMADOR (sedes, salas, usuarios, llamadas, etc.) — ver db.txt
+   - Script Digiturno ejecutado UNA SOLA VEZ en Oracle (DDL manual):
+     backend\sql\digiturno_oracle_schema.sql
+   La aplicación NO ejecuta CREATE/ALTER; solo DML.
 
-Credenciales de ejemplo (si usaste los datos iniciales de db.txt):
-  usuario: admin
-  contraseña: admin123
+2) Archivo de entorno del backend:
+   backend\.env
+   (variables SCSE_DB_*, JWT_SECRET, CORS_ORIGINS, etc.)
+
+3) Herramientas:
+   - Desarrollo local: Python 3.11+, Node.js 18+
+   - Docker (opcional): Docker Desktop + Docker Compose
+
+Credenciales de ejemplo (si usaste datos iniciales de db.txt):
+  Usuario admin:  admin / admin123
+  (Cree en Admin → Usuarios cuentas RECEPCION y FACTURACION para probar Digiturno.)
 
 
 ================================================================================
-OPCIÓN A — DESARROLLO LOCAL (recomendado para programar)
+PASO 0 — ORACLE (solo la primera vez o tras actualizar Digiturno)
 ================================================================================
+En SQL*Plus, SQL Developer u otra herramienta conectada al esquema de la app:
 
-Necesitas DOS terminales: una para el backend y otra para el frontend.
+  1) Ejecutar el contenido de:
+     backend\sql\digiturno_oracle_schema.sql
 
---- Terminal 1: Backend (FastAPI) ---
+  2) Verificar que existan tablas DIGITURNO_* y columna MODO_VISUALIZACION en
+     LLAMADOR_PANTALLAS.
 
-  cd backend
 
-  (Primera vez) crear entorno virtual e instalar dependencias:
+================================================================================
+OPCIÓN A — DESARROLLO LOCAL (recomendado para probar ahora)
+================================================================================
+Necesitas DOS terminales abiertas (PowerShell o CMD).
+
+
+--- TERMINAL 1: Backend (FastAPI + WebSockets) ---
+
+  cd "c:\Users\Liga Cancer\Desktop\Llamador\backend"
+
+  Primera vez (solo una vez):
     python -m venv .venv
-    .venv\Scripts\activate
+    .\.venv\Scripts\Activate.ps1
     pip install -r requirements.txt
 
-  (Cada vez) activar venv y levantar API:
-    .venv\Scripts\activate
+  Cada vez que encienda el servidor:
+    .\.venv\Scripts\Activate.ps1
     uvicorn app.main:app --reload --host 0.0.0.0 --port 3914
 
-  Comprobar: abrir en el navegador
+  Comprobar salud:
     http://127.0.0.1:3914/api/health
-  Debe responder: {"status":"ok"}
+    Debe responder: {"status":"ok"}
+
+  Nota: --reload es para desarrollo. WebSockets y Digiturno usan el mismo
+  proceso (1 worker en local está bien).
 
 
---- Terminal 2: Frontend (React + Vite) ---
+--- TERMINAL 2: Frontend (React + Vite) ---
 
-  cd frontend
+  cd "c:\Users\Liga Cancer\Desktop\Llamador\frontend"
 
-  (Primera vez) instalar dependencias:
+  Primera vez (solo una vez):
     npm install
 
-  (Cada vez) servidor de desarrollo:
+  Cada vez:
     npm run dev
 
-  Abrir la URL que muestre Vite (suele ser http://localhost:5173).
-  El proxy de Vite reenvía /api y /ws al backend en el puerto 3914.
+  Abrir en el navegador la URL que imprime Vite, normalmente:
+    http://localhost:5173
+
+  El proxy de Vite reenvía automáticamente:
+    /api  → http://127.0.0.1:3914
+    /ws   → ws://127.0.0.1:3914
 
 
 Resumen puertos (local)
 -----------------------
-  Backend API:     http://127.0.0.1:3914
-  Frontend (Vite): http://localhost:5173  (el puerto puede variar)
+  Backend API + WS:  http://127.0.0.1:3914
+  Frontend (Vite):   http://localhost:5173
+  Login:             http://localhost:5173/login
 
 
 ================================================================================
-OPCIÓN B — PRODUCCIÓN CON DOCKER
+OPCIÓN B — DOCKER (como en producción)
 ================================================================================
+Desde la raíz del proyecto (donde está docker-compose.yml):
 
-Desde la carpeta raíz del proyecto (donde está docker-compose.yml):
-
+  cd "c:\Users\Liga Cancer\Desktop\Llamador"
   docker compose up -d --build
 
-Ver logs:
+Ver logs en vivo:
   docker compose logs -f
 
 Detener:
@@ -74,23 +104,88 @@ Detener:
 
 Puertos publicados
 ------------------
-  Frontend (nginx): http://localhost:8527
-  Backend (directo): http://localhost:3914
-  En producción suele usarse solo el frontend (8527); nginx hace proxy a /api y /ws.
+  Frontend (nginx):  http://localhost:8527
+  Backend directo:   http://localhost:3914
+  En uso normal abra solo http://localhost:8527 (nginx hace proxy a /api y /ws).
 
-Antes del primer docker compose:
-  - Revisar backend/.env (Oracle accesible desde el contenedor).
-  - Si cambias código: docker compose up -d --build
+Antes del primer arranque:
+  - Revise backend\.env (Oracle alcanzable desde el contenedor; IP/host correcto).
+  - Tras cambiar código: docker compose up -d --build
+
+
+================================================================================
+ORDEN RECOMENDADO AL PROBAR (checklist)
+================================================================================
+1) Backend arriba → /api/health OK
+2) Frontend arriba → pantalla de login
+3) Login ADMIN o GESTOR → http://localhost:5173/admin
+   - Conmutador lateral: Llamador | Digiturno
+   - Digiturno: prioridades, letras, ventanillas, estadísticas
+   - Crear usuarios RECEPCION y FACTURACION si no existen
+4) Login RECEPCION → http://localhost:5173/recepcion
+   - Elegir sede/sala, emitir ficha, ver tabla del día
+5) Login FACTURACION → http://localhost:5173/facturacion
+   - Ocupar ventanilla, llamar siguiente, finalizar facturación
+6) Login PANTALLA → setup sala → http://localhost:5173/pantalla/view
+   - Modo TV: Llamador | Digiturno | Ambos
+   - Probar audio y video institucional
+7) Login MEDICO → /medico (flujo Llamador médico sin cambios)
+
+
+Rutas útiles (frontend)
+-----------------------
+  /login
+  /admin/dashboard          (Llamador)
+  /admin/digiturno/estadisticas
+  /admin/digiturno/prioridades
+  /admin/digiturno/letras
+  /admin/digiturno/ventanillas
+  /recepcion
+  /facturacion
+  /medico/setup | /medico/call
+  /pantalla/setup | /pantalla/view
 
 
 ================================================================================
 SOLUCIÓN RÁPIDA DE PROBLEMAS
 ================================================================================
+- Error Oracle / ORA-: revisar backend\.env (usuario, contraseña, IP, puerto,
+  service_name). Probar conexión fuera de Python.
 
-- Error al conectar a Oracle: revisar backend/.env (host, puerto, usuario, servicio).
-- El frontend no ve la API en local: confirma que uvicorn esté en 3914 y que uses
-  npm run dev (no abrir el build estático sin proxy).
-- Pantalla / WebSocket: en local el WS pasa por Vite (ws://localhost:5173/ws/...).
-- En Docker, pantalla y médico entran por http://<servidor>:8527.
+- 401 / no autenticado: token vencido → cerrar sesión y volver a entrar.
+
+- Frontend no llama al API (local): backend debe estar en 3914; usar npm run dev,
+  no abrir archivos sueltos de dist/ sin servidor.
+
+- CORS en local: en backend\.env incluir origen Vite, por ejemplo:
+  CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+
+- WebSocket pantalla/recepción/facturación:
+  Local: ws://localhost:5173/ws/salas/{sala_id}?token=...
+  Docker: ws://localhost:8527/ws/salas/{sala_id}?token=...
+
+- Digiturno “no hay datos”: ejecutar digiturno_oracle_schema.sql y catálogos
+  (prioridades/letras/ventanillas) desde Admin → Digiturno.
+
+- Pantalla sin modo Digiturno: en Admin → Pantallas editar modo_visualizacion
+  o cambiar en la barra superior de /pantalla/view.
+
+
+================================================================================
+COMANDOS RESUMIDOS (copiar y pegar)
+================================================================================
+
+# Terminal 1 — Backend
+cd "c:\Users\Liga Cancer\Desktop\Llamador\backend"
+.\.venv\Scripts\Activate.ps1
+uvicorn app.main:app --reload --host 0.0.0.0 --port 3914
+
+# Terminal 2 — Frontend
+cd "c:\Users\Liga Cancer\Desktop\Llamador\frontend"
+npm run dev
+
+# Docker (alternativa)
+cd "c:\Users\Liga Cancer\Desktop\Llamador"
+docker compose up -d --build
 
 ================================================================================

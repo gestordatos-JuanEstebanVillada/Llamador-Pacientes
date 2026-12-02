@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.config import get_settings
 from app.models.entities import Consultorio, Llamada, Pantalla, Sala
+from app.services.digiturno_link import link_medico_call_finished
 
 settings = get_settings()
 
@@ -13,25 +14,29 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def _finalize_active_calls_for_sala(db: Session, sala_id: int, now: datetime) -> int:
+def _finalize_active_calls_for_sala(db: Session, sala_id: int, now: datetime) -> tuple[int, list[int]]:
     active = (
         db.query(Llamada)
         .join(Consultorio, Llamada.consultorio_id == Consultorio.id)
         .filter(Consultorio.sala_id == sala_id, Llamada.estado == "ACTIVA")
         .all()
     )
+    finalized_ids: list[int] = []
     for call in active:
         call.estado = "FINALIZADA"
         call.fecha_finalizacion = now
-    return len(active)
+        finalized_ids.append(call.id)
+    return len(active), finalized_ids
 
 
 def clear_active_calls_for_sala(db: Session, sala_id: int) -> int:
     """Finaliza todas las llamadas ACTIVA de la sala (sin DELETE)."""
     now = _utcnow()
-    count = _finalize_active_calls_for_sala(db, sala_id, now)
+    count, llamada_ids = _finalize_active_calls_for_sala(db, sala_id, now)
     if count:
         db.commit()
+        for llamada_id in llamada_ids:
+            link_medico_call_finished(db, llamada_id)
     return count
 
 
@@ -72,12 +77,16 @@ def finalize_expired_active_calls_for_sala(db: Session, sala_id: int) -> None:
         .all()
     )
     changed = False
+    llamada_ids: list[int] = []
     for call in expired:
         call.estado = "FINALIZADA"
         call.fecha_finalizacion = now
+        llamada_ids.append(call.id)
         changed = True
     if changed:
         db.commit()
+        for llamada_id in llamada_ids:
+            link_medico_call_finished(db, llamada_id)
 
 
 def get_current_call_for_sala(db: Session, sala_id: int) -> Llamada | None:
@@ -137,7 +146,7 @@ def create_patient_call(
     now = _utcnow()
     ttl = timedelta(seconds=settings.call_ttl_seconds)
 
-    _finalize_active_calls_for_sala(db, sala_id, now)
+    _count, llamadas_finalizadas = _finalize_active_calls_for_sala(db, sala_id, now)
 
     llamada = Llamada(
         pantalla_id=pantalla.id,
@@ -151,6 +160,8 @@ def create_patient_call(
     db.add(llamada)
     db.commit()
     db.refresh(llamada)
+    for llamada_id in llamadas_finalizadas:
+        link_medico_call_finished(db, llamada_id)
     return llamada
 
 

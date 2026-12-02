@@ -1,6 +1,14 @@
 export const AUTH_STORAGE_KEY = "llamador_auth";
 export const MEDICO_CONFIG_KEY = "llamador_medico_location";
 export const PANTALLA_CONFIG_KEY = "llamador_pantalla_location";
+export const ADMIN_PANEL_MODULE_KEY = "llamador_admin_panel_module";
+/** Clave legada (ubicación única); se migra al guardar por usuario. */
+export const RECEPCION_CONFIG_KEY = "llamador_recepcion_location";
+
+export function recepcionPuestoStorageKey(userKey: string): string {
+  return `digiturno_recepcion_puesto_${userKey}`;
+}
+export const FACTURACION_CONFIG_KEY = "llamador_facturacion_location";
 
 /** Sesión y config por pestaña (no compartido entre tabs del mismo navegador). */
 const store = sessionStorage;
@@ -15,11 +23,14 @@ export interface MedicoStoredConfig {
   ready: boolean;
 }
 
+export type PantallaModoVisualizacion = "LLAMADOR" | "DIGITURNO" | "AMBOS";
+
 export interface PantallaStoredConfig {
   sedeId: number;
   salaId: number;
   sedeNombre: string;
   salaNombre: string;
+  modoVisualizacion?: PantallaModoVisualizacion;
   ready: boolean;
 }
 
@@ -48,6 +59,18 @@ export function loadMedicoConfig(): MedicoStoredConfig | null {
   } catch {
     return null;
   }
+}
+
+export function pantallaModoStorageKey(salaId: number): string {
+  return `llamador_pantalla_modo_sala_${salaId}`;
+}
+
+export function savePantallaModoLocal(salaId: number, modo: string): void {
+  localStorage.setItem(pantallaModoStorageKey(salaId), modo);
+}
+
+export function loadPantallaModoLocal(salaId: number): string | null {
+  return localStorage.getItem(pantallaModoStorageKey(salaId));
 }
 
 export function loadPantallaConfig(): PantallaStoredConfig | null {
@@ -91,4 +114,96 @@ export function saveAuthRaw(json: string): void {
 
 export function clearAuth(): void {
   store.removeItem(AUTH_STORAGE_KEY);
+}
+
+export type AdminPanelModule = "llamador" | "digiturno";
+
+export function loadAdminPanelModule(): AdminPanelModule {
+  const v = localStorage.getItem(ADMIN_PANEL_MODULE_KEY);
+  return v === "digiturno" ? "digiturno" : "llamador";
+}
+
+export function saveAdminPanelModule(module: AdminPanelModule): void {
+  localStorage.setItem(ADMIN_PANEL_MODULE_KEY, module);
+}
+
+export interface OperacionStoredConfig {
+  sedeId: number;
+  salaId: number;
+  sedeNombre: string;
+  salaNombre: string;
+}
+
+export interface FacturacionStoredConfig extends OperacionStoredConfig {
+  ventanillaId: number;
+  ventanillaNumero: string;
+  configured: boolean;
+  /** Usuario que ocupó la ventanilla (validación al recargar). */
+  username: string;
+}
+
+export interface RecepcionStoredConfig extends OperacionStoredConfig {
+  configured: boolean;
+}
+
+export function saveRecepcionConfig(config: RecepcionStoredConfig, userKey: string): void {
+  localStorage.setItem(recepcionPuestoStorageKey(userKey), JSON.stringify(config));
+  localStorage.removeItem(RECEPCION_CONFIG_KEY);
+}
+
+export function loadRecepcionConfig(userKey: string): RecepcionStoredConfig | null {
+  try {
+    const raw = localStorage.getItem(recepcionPuestoStorageKey(userKey));
+    if (raw) {
+      const parsed = JSON.parse(raw) as RecepcionStoredConfig;
+      return parsed.configured ? parsed : null;
+    }
+    const legacy = localStorage.getItem(RECEPCION_CONFIG_KEY);
+    if (!legacy) return null;
+    const parsed = JSON.parse(legacy) as OperacionStoredConfig;
+    if (!parsed.sedeId || !parsed.salaId) return null;
+    return { ...parsed, configured: true };
+  } catch {
+    return null;
+  }
+}
+
+export function clearRecepcionConfig(userKey: string): void {
+  localStorage.removeItem(recepcionPuestoStorageKey(userKey));
+  localStorage.removeItem(RECEPCION_CONFIG_KEY);
+}
+
+export function saveFacturacionConfig(config: FacturacionStoredConfig): void {
+  sessionStorage.setItem(FACTURACION_CONFIG_KEY, JSON.stringify(config));
+}
+
+export function loadFacturacionConfig(): FacturacionStoredConfig | null {
+  try {
+    const raw = sessionStorage.getItem(FACTURACION_CONFIG_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as FacturacionStoredConfig;
+    if (!parsed.configured || !parsed.ventanillaId) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function clearFacturacionConfig(): void {
+  sessionStorage.removeItem(FACTURACION_CONFIG_KEY);
+}
+
+/** Borrador de sede/sala para reconfigurar ventanilla sin perder ubicación. */
+export function saveFacturacionDraft(config: Partial<FacturacionStoredConfig>): void {
+  sessionStorage.setItem(`${FACTURACION_CONFIG_KEY}_draft`, JSON.stringify(config));
+}
+
+export function loadFacturacionDraft(): Partial<FacturacionStoredConfig> | null {
+  try {
+    const raw = sessionStorage.getItem(`${FACTURACION_CONFIG_KEY}_draft`);
+    if (!raw) return null;
+    return JSON.parse(raw) as Partial<FacturacionStoredConfig>;
+  } catch {
+    return null;
+  }
 }

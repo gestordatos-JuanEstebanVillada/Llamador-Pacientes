@@ -5,7 +5,18 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
-from app.routers import admin, auth, calls, dashboard, locations, medicos, pantallas, salas_screen, websocket_routes
+from app.routers import (
+    admin,
+    auth,
+    calls,
+    dashboard,
+    digiturno,
+    locations,
+    medicos,
+    pantallas,
+    salas_screen,
+    websocket_routes,
+)
 from app.websocket.manager import sala_manager
 
 settings = get_settings()
@@ -51,6 +62,7 @@ app.include_router(salas_screen.router)
 app.include_router(pantallas.router)
 app.include_router(admin.router)
 app.include_router(dashboard.router)
+app.include_router(digiturno.router)
 app.include_router(websocket_routes.router)
 
 

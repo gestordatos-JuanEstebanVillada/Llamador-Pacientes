@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, BeforeValidator, Field
 
@@ -61,10 +61,14 @@ class ConsultorioOut(ConsultorioBase):
     model_config = {"from_attributes": True}
 
 
+ModoVisualizacion = Literal["LLAMADOR", "DIGITURNO", "AMBOS"]
+
+
 class PantallaWrite(BaseModel):
     nombre: str = Field(..., min_length=1, max_length=200)
     codigo: str = Field(..., min_length=1, max_length=100)
     activo: ActiveBool = True
+    modo_visualizacion: ModoVisualizacion = "LLAMADOR"
 
 
 class PantallaOut(PantallaWrite):
@@ -72,6 +76,20 @@ class PantallaOut(PantallaWrite):
     fecha_creacion: datetime | None = None
 
     model_config = {"from_attributes": True}
+
+
+class PantallaModoUpdate(BaseModel):
+    modo_visualizacion: ModoVisualizacion | None = None
+    modo: str | None = None
+
+    def resolved_modo(self) -> ModoVisualizacion:
+        raw = self.modo_visualizacion or self.modo
+        if not raw:
+            raise ValueError("modo_visualizacion o modo es obligatorio")
+        m = str(raw).strip().upper()
+        if m not in ("LLAMADOR", "DIGITURNO", "AMBOS"):
+            raise ValueError("Modo de visualización inválido")
+        return m  # type: ignore[return-value]
 
 
 # Alias retrocompatible (admin ya no envía sala_id)
@@ -93,7 +111,7 @@ class MedicoOut(MedicoBase):
 class UsuarioCreate(BaseModel):
     username: str = Field(..., min_length=3, max_length=100)
     password: str = Field(..., min_length=6, max_length=128)
-    rol: str = Field(..., pattern="^(ADMIN|GESTOR|MEDICO|PANTALLA)$")
+    rol: str = Field(..., pattern="^(ADMIN|GESTOR|MEDICO|PANTALLA|RECEPCION|FACTURACION)$")
     medico_id: int | None = None
     activo: bool = True
 
@@ -101,7 +119,9 @@ class UsuarioCreate(BaseModel):
 class UsuarioUpdate(BaseModel):
     username: str | None = Field(None, min_length=3, max_length=100)
     password: str | None = Field(None, min_length=6, max_length=128)
-    rol: str | None = Field(None, pattern="^(ADMIN|GESTOR|MEDICO|PANTALLA)$")
+    rol: str | None = Field(
+        None, pattern="^(ADMIN|GESTOR|MEDICO|PANTALLA|RECEPCION|FACTURACION)$"
+    )
     medico_id: int | None = None
     activo: bool | None = None
 

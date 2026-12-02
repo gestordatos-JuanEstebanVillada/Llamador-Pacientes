@@ -6,12 +6,24 @@ from zoneinfo import ZoneInfo
 BOGOTA_TZ = ZoneInfo("America/Bogota")
 UTC = ZoneInfo("UTC")
 
-# Las fechas en Oracle se almacenan como TIMESTAMP naive en UTC.
+# Llamadas médicas / dashboard: TIMESTAMP naive en UTC. Digiturno: naive en hora Colombia.
 DB_STORES_UTC_NAIVE = True
 
 
 def now_bogota() -> datetime:
     return datetime.now(BOGOTA_TZ)
+
+
+def now_bogota_naive() -> datetime:
+    """Hora actual Colombia (UTC-5) sin tzinfo — para columnas TIMESTAMP naive de Digiturno."""
+    return datetime.now(BOGOTA_TZ).replace(tzinfo=None)
+
+
+def naive_bogota_to_aware(dt: datetime) -> datetime:
+    """Naive almacenado como hora Colombia → aware para JSON con offset -05:00."""
+    if dt.tzinfo is not None:
+        return dt.astimezone(BOGOTA_TZ)
+    return dt.replace(tzinfo=BOGOTA_TZ)
 
 
 def today_bogota() -> date:

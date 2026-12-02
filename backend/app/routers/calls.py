@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy.orm import Session, joinedload
 
 from app.auth.deps import require_medico
@@ -6,8 +6,11 @@ from app.config import get_settings
 from app.database import get_db
 from app.models.entities import Consultorio, Llamada, Sala, Usuario
 from app.schemas.common import CallCreate, CurrentCallOut
-from app.services.audit_service import registrar_auditoria
 from app.services.call_idempotency import get_recent_duplicate, remember_recent_call
+from app.services.call_post_tasks import (
+    run_auditoria_llamar_background,
+    run_link_medico_call_background,
+)
 from app.services.call_service import call_to_ws_payload, create_patient_call
 from app.websocket.manager import sala_manager
 
@@ -22,6 +25,7 @@ _NO_INTERNET_MSG = (
 @router.post("", response_model=CurrentCallOut)
 async def create_call(
     body: CallCreate,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     user: Usuario = Depends(require_medico),
 ):
@@ -61,19 +65,7 @@ async def create_call(
     )
 
     sala = llamada.consultorio.sala
-    await registrar_auditoria(
-        db,
-        user,
-        "LLAMADOR",
-        "LLAMAR_PACIENTE",
-        (
-            f"Llamó al paciente {llamada.paciente_nombre} "
-            f"al consultorio {llamada.consultorio.numero}"
-        ),
-    )
-    db.commit()
-
-    await sala_manager.send_to_sala(sala.id, call_to_ws_payload(llamada))
+    ws_payload = call_to_ws_payload(llamada)
 
     sede = sala.sede
     ttl = get_settings().call_ttl_seconds
@@ -92,5 +84,19 @@ async def create_call(
         consultorio.numero,
         body.paciente_nombre,
         response,
+    )
+
+    background_tasks.add_task(sala_manager.send_to_sala, sala.id, ws_payload)
+    background_tasks.add_task(
+        run_link_medico_call_background,
+        llamada.id,
+        medico_id,
+        llamada.paciente_nombre,
+    )
+    background_tasks.add_task(
+        run_auditoria_llamar_background,
+        user.id,
+        llamada.paciente_nombre,
+        llamada.consultorio.numero,
     )
     return response

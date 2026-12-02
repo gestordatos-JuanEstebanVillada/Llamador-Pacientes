@@ -6,8 +6,9 @@ from typing import Any, Literal
 
 from fastapi import WebSocket
 
-Role = Literal["PANTALLA", "MEDICO"]
+Role = Literal["PANTALLA", "MEDICO", "OPERATIVO"]
 SCREEN_STALE_SECONDS = 12.0
+WS_SEND_TIMEOUT_SEC = 1.5
 
 
 @dataclass
@@ -117,15 +118,21 @@ class SalaConnectionManager:
                 out.append(ws)
             return out
 
+    async def _send_one(self, ws: WebSocket, payload: str) -> WebSocket | None:
+        try:
+            await asyncio.wait_for(ws.send_text(payload), timeout=WS_SEND_TIMEOUT_SEC)
+            return None
+        except Exception:
+            return ws
+
     async def _send_many(self, targets: list[WebSocket], message: dict[str, Any]) -> None:
         if not targets:
             return
         payload = json.dumps(message, default=str)
         dead: list[tuple[WebSocket, int | None]] = []
-        for ws in targets:
-            try:
-                await ws.send_text(payload)
-            except Exception:
+        results = await asyncio.gather(*(self._send_one(ws, payload) for ws in targets))
+        for ws in results:
+            if ws is not None:
                 dead.append((ws, None))
 
         if not dead:
@@ -154,6 +161,17 @@ class SalaConnectionManager:
     async def send_to_sala(self, sala_id: int, message: dict[str, Any]) -> None:
         """Compatibilidad: eventos de llamada solo a pantallas activas."""
         await self.send_to_screens(sala_id, message)
+
+    async def send_to_operativo(self, sala_id: int, message: dict[str, Any]) -> None:
+        """Recepción / facturación / admin en la misma sala (Digiturno)."""
+        targets = await self._targets_for_role(sala_id, "OPERATIVO")
+        await self._send_many(targets, message)
+
+    async def send_digiturno_sala(self, sala_id: int, message: dict[str, Any]) -> None:
+        """Cola y eventos Digiturno: TVs activas + puestos operativos."""
+        screens = await self._targets_for_role(sala_id, "PANTALLA", only_live_screens=True)
+        operativo = await self._targets_for_role(sala_id, "OPERATIVO")
+        await self._send_many(screens + operativo, message)
 
     async def prune_stale_screens(self, timeout_sec: float = SCREEN_STALE_SECONDS) -> None:
         now = time.monotonic()

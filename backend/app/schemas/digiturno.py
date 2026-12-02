@@ -1,0 +1,302 @@
+from __future__ import annotations
+
+from datetime import date, datetime
+
+from pydantic import BaseModel, Field
+
+from app.schemas.common import ActiveBool
+
+
+class PrioridadBase(BaseModel):
+    nombre: str = Field(..., min_length=1, max_length=150)
+    nivel_prioridad: int = Field(..., ge=1, le=999)
+    activo: ActiveBool = True
+
+
+class PrioridadOut(PrioridadBase):
+    id: int
+    fecha_creacion: datetime | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class PrioridadUpdate(BaseModel):
+    nombre: str | None = Field(None, min_length=1, max_length=150)
+    nivel_prioridad: int | None = Field(None, ge=1, le=999)
+    activo: ActiveBool | None = None
+
+
+class PrioridadDeleteOut(BaseModel):
+    ok: bool = True
+    id: int
+
+
+class LetraBase(BaseModel):
+    sede_id: int | None = None
+    letra: str = Field(..., min_length=1, max_length=10)
+    nombre_eps: str = Field(..., min_length=1, max_length=200)
+    activo: ActiveBool = True
+
+
+class LetraOut(LetraBase):
+    id: int
+    sede_nombre: str = ""
+    fecha_creacion: datetime | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class LetraUpdate(BaseModel):
+    letra: str | None = Field(None, min_length=1, max_length=10)
+    nombre_eps: str | None = Field(None, min_length=1, max_length=200)
+    activo: ActiveBool | None = None
+
+
+class LetraDeleteOut(BaseModel):
+    ok: bool = True
+    id: int
+
+
+class VentanillaBase(BaseModel):
+    sala_id: int
+    numero: str = Field(..., min_length=1, max_length=50)
+    descripcion: str | None = None
+    activo: ActiveBool = True
+
+
+class VentanillaUpdate(BaseModel):
+    sala_id: int | None = None
+    numero: str | None = Field(None, min_length=1, max_length=50)
+    descripcion: str | None = None
+    activo: ActiveBool | None = None
+
+
+class VentanillaOut(VentanillaBase):
+    id: int
+    usuario_actual_username: str | None = None
+    fecha_creacion: datetime | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class TurnoCreate(BaseModel):
+    sede_id: int
+    sala_id: int
+    letra_id: int
+    prioridad_id: int
+    paciente_cedula: str = Field(..., min_length=1, max_length=50)
+    paciente_nombre: str | None = Field(None, max_length=300)
+    observaciones: str | None = Field(None, max_length=1000)
+
+
+class TurnoReasignarLetra(BaseModel):
+    nueva_letra_id: int
+    nueva_prioridad_id: int | None = None
+    motivo: str | None = Field(None, max_length=500)
+
+
+class TurnoReasignarVentanilla(BaseModel):
+    nueva_ventanilla_id: int
+    motivo: str | None = Field(None, max_length=500)
+
+
+class TurnoReasignarDestino(BaseModel):
+    sala_destino_id: int
+    ventanilla_destino_id: int | None = None
+    motivo: str | None = Field(None, max_length=500)
+
+
+class VentanillaDestinoOut(BaseModel):
+    id: int
+    numero: str
+    descripcion: str | None = None
+
+
+class SalaDestinoReasignacionOut(BaseModel):
+    sala_id: int
+    sala_nombre: str
+    ventanillas: list[VentanillaDestinoOut] = []
+
+
+class DestinosReasignacionOut(BaseModel):
+    sede_id: int
+    sede_nombre: str = ""
+    salas: list[SalaDestinoReasignacionOut] = []
+
+
+class TurnoLlamarBody(BaseModel):
+    ventanilla_id: int
+
+
+class LiberarAtrapadosOut(BaseModel):
+    liberados: int
+    fichas: list[str]
+    mensaje: str
+
+
+class LetraAsignadaMiniOut(BaseModel):
+    id: int
+    letra: str
+    nombre_eps: str
+
+
+class VentanillaAsignacionOut(BaseModel):
+    id: int
+    numero: str
+    descripcion: str | None = None
+    letras_asignadas: list[LetraAsignadaMiniOut] = []
+
+
+class AsignacionVentanillasOut(BaseModel):
+    letras_catalogo: list[LetraAsignadaMiniOut] = []
+    ventanillas: list[VentanillaAsignacionOut] = []
+
+
+class VentanillaResumenAsignacionOut(BaseModel):
+    id: int
+    numero: str
+    descripcion: str | None = None
+    letras: list[LetraAsignadaMiniOut] = []
+
+
+class SalaAsignacionResumenOut(BaseModel):
+    sala_id: int
+    sala_nombre: str
+    total_ventanillas: int
+    ventanillas: list[VentanillaResumenAsignacionOut] = []
+
+
+class SedeAsignacionResumenOut(BaseModel):
+    sede_id: int
+    sede_nombre: str
+    total_ventanillas: int
+    salas: list[SalaAsignacionResumenOut] = []
+
+
+class AsignacionResumenTotalesOut(BaseModel):
+    total_sedes: int
+    total_salas: int
+    total_ventanillas: int
+    ventanillas_configuradas: int
+    ventanillas_pendientes: int
+    total_letras_activas: int
+
+
+class AsignacionVentanillasResumenOut(BaseModel):
+    totales: AsignacionResumenTotalesOut
+    sedes: list[SedeAsignacionResumenOut] = []
+
+
+class VentanillaLetrasBody(BaseModel):
+    letra_id: int | None = None
+    letra_ids: list[int] | None = None
+
+
+class TurnoOut(BaseModel):
+    id: int
+    sede_id: int
+    sala_id: int
+    letra_id: int
+    prioridad_id: int
+    fecha_operacion: date
+    numero_ficha: int
+    codigo_ficha: str
+    paciente_cedula: str
+    paciente_nombre: str | None
+    ventanilla_id: int | None
+    estado: str
+    fecha_recepcion: datetime
+    fecha_llamado_fact: datetime | None
+    fecha_inicio_fact: datetime | None = None
+    fecha_fin_fact: datetime | None = None
+    fecha_expiracion_tv: datetime | None
+    prioridad_nombre: str = ""
+    letra: str = ""
+    nombre_eps: str = ""
+    ventanilla_numero: str | None = None
+    minutos_espera: float | None = None
+    observaciones: str | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class ColaFacturacionOut(BaseModel):
+    turnos: list[TurnoOut] = []
+    letras_asignadas: list[LetraAsignadaMiniOut] = []
+    sin_letras_asignadas: bool = False
+
+
+class CitaCncitOut(BaseModel):
+    hora: str = ""
+    estado: str | None = None
+    medico: str | None = None
+    especialidad: str | None = None
+    fecha: str = ""
+    servicio: str | None = None
+
+
+class PacienteConsultaOut(BaseModel):
+    encontrado: bool
+    cedula: str
+    tipo_documento: str | None = None
+    paciente_nombre: str | None = None
+    nombre_completo: str | None = None
+    sexo: str | None = None
+    citas: list[CitaCncitOut] = []
+    tiene_cita_hoy: bool = False
+    detalle_cita: dict | None = None
+
+
+class ColaItemOut(TurnoOut):
+    pass
+
+
+class DigiturnoLlamadoOut(BaseModel):
+    turno_id: int
+    codigo_ficha: str
+    ventanilla_numero: str
+    paciente_nombre: str | None
+    prioridad_nombre: str
+    fecha_expiracion_tv: datetime
+
+
+class LlamadoActivoOut(BaseModel):
+    turno_id: int
+    codigo_ficha: str
+    ventanilla_numero: str
+    paciente_nombre: str | None
+    prioridad_nombre: str
+    fecha_expiracion_tv: datetime
+
+
+class UltimoLlamadoOut(BaseModel):
+    codigo_ficha: str
+    ventanilla_numero: str | None
+    paciente_nombre: str | None
+    prioridad_nombre: str
+    fecha_llamado_fact: datetime | None
+
+
+class PantallaDigiturnoEstadoOut(BaseModel):
+    modo_visualizacion: str
+    llamado_activo: LlamadoActivoOut | None
+    ultimos_llamados: list[UltimoLlamadoOut]
+    en_espera_count: int
+
+
+class EstadisticasDigiturnoOut(BaseModel):
+    fecha_inicio: date
+    fecha_fin: date
+    total_emitidos: int
+    total_facturados: int
+    total_medico: int
+    total_no_presentado: int
+    total_anulados: int
+    promedio_espera_recepcion_a_llamado_min: float | None
+    promedio_atencion_facturacion_min: float | None
+    promedio_espera_fact_a_medico_min: float | None
+    promedio_ciclo_total_min: float | None
+    por_letra: list[dict]
+    por_prioridad: list[dict]
+    por_ventanilla: list[dict]
+    por_hora: list[dict]

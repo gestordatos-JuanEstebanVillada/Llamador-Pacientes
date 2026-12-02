@@ -3,8 +3,10 @@ import { Navigate, useNavigate } from "react-router-dom";
 
 import { BrandLogo } from "../../components/BrandLogo";
 import {
+  type PantallaModoVisualizacion,
   type PantallaStoredConfig,
   loadPantallaConfig,
+  savePantallaModoLocal,
   savePantallaConfig,
 } from "../../constants/storage";
 import { useAuth } from "../../context/AuthContext";
@@ -18,6 +20,7 @@ export default function PantallaSetupPage() {
   const [salas, setSalas] = useState<Sala[]>([]);
   const [sedeId, setSedeId] = useState<number | "">("");
   const [salaId, setSalaId] = useState<number | "">("");
+  const [modoVisualizacion, setModoVisualizacion] = useState<PantallaModoVisualizacion>("LLAMADOR");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -30,6 +33,7 @@ export default function PantallaSetupPage() {
     if (cfg) {
       setSedeId(cfg.sedeId);
       setSalaId(cfg.salaId);
+      if (cfg.modoVisualizacion) setModoVisualizacion(cfg.modoVisualizacion);
     }
   }, [token]);
 
@@ -62,9 +66,11 @@ export default function PantallaSetupPage() {
         salaId: Number(salaId),
         sedeNombre: sede.nombre,
         salaNombre: sala.nombre,
+        modoVisualizacion,
         ready: true,
       };
       savePantallaConfig(payload);
+      savePantallaModoLocal(Number(salaId), modoVisualizacion);
       navigate("/pantalla/view", { replace: true });
     } catch {
       setError("No se pudo habilitar el audio. Intente de nuevo.");
@@ -107,6 +113,18 @@ export default function PantallaSetupPage() {
             <select className={fieldClass} value={salaId} onChange={(e) => setSalaId(e.target.value ? Number(e.target.value) : "")} disabled={sedeId === ""}>
               <option value="">Seleccione...</option>
               {salas.map((s) => <option key={s.id} value={s.id}>{s.nombre}</option>)}
+            </select>
+          </label>
+          <label className="block text-sm text-slate-700">
+            Modo de visualización en esta TV
+            <select
+              className={fieldClass}
+              value={modoVisualizacion}
+              onChange={(e) => setModoVisualizacion(e.target.value as PantallaModoVisualizacion)}
+            >
+              <option value="LLAMADOR">Llamador (consulta médica)</option>
+              <option value="DIGITURNO">Digiturno (fichas a ventanilla)</option>
+              <option value="AMBOS">Ambos (médico + facturación)</option>
             </select>
           </label>
           {error && <p className="text-sm text-red-600">{error}</p>}
