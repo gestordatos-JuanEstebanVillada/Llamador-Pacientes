@@ -71,7 +71,6 @@ export default function AdminPage() {
   }, [reload, token]);
 
   useEffect(() => {
-<<<<<<< HEAD
     if (location.pathname.startsWith("/admin/digiturno")) {
       if (adminModule !== "digiturno") {
         setAdminModule("digiturno");
@@ -83,7 +82,8 @@ export default function AdminPage() {
       navigate("/admin/digiturno/estadisticas", { replace: true });
     }
   }, [adminModule, location.pathname, navigate]);
-=======
+
+  useEffect(() => {
     if (!token) return;
     const tick = () => {
       void api.admin
@@ -95,7 +95,6 @@ export default function AdminPage() {
     const id = window.setInterval(tick, 30_000);
     return () => window.clearInterval(id);
   }, [token]);
->>>>>>> master
 
   if (!isAuthenticated || !token) {
     return <Navigate to="/login" replace />;
@@ -114,16 +113,12 @@ export default function AdminPage() {
 
   return (
     <div className="flex h-screen w-full overflow-hidden bg-slate-50 text-slate-800">
-<<<<<<< HEAD
-      <AdminSidebar adminModule={adminModule} onModuleChange={handleModuleChange} onLogout={logout} />
-=======
       <AdminSidebar
-        activeTab={tab}
-        onTabChange={setTab}
+        adminModule={adminModule}
+        onModuleChange={handleModuleChange}
         onLogout={logout}
         medicosEnVivo={medicosEnVivo}
       />
->>>>>>> master
 
       <main className="flex-1 h-full min-w-0 overflow-y-auto p-6 bg-slate-50">
         {error && <p className="mb-4 text-red-600 text-sm">{error}</p>}
@@ -136,7 +131,6 @@ export default function AdminPage() {
               token ? <AdminDashboard token={token} medicos={medicos} sedes={sedes} salas={salas} /> : null
             }
           />
-<<<<<<< HEAD
           <Route
             path="sedes"
             element={<CrudSedes token={token!} sedes={sedes} onSaved={reload} canEditDelete={isAdmin} />}
@@ -163,16 +157,11 @@ export default function AdminPage() {
             element={<CrudPantallas token={token!} pantallas={pantallas} onSaved={reload} canEditDelete={isAdmin} />}
           />
           <Route
-            path="medicos"
-            element={<CrudMedicos token={token!} medicos={medicos} onSaved={reload} canEditDelete={isAdmin} />}
-          />
-          <Route
             path="usuarios"
             element={
               <CrudUsuarios
                 variant="llamador"
                 token={token!}
-                medicos={medicos}
                 usuarios={usuarios}
                 onSaved={reload}
                 canEditDelete={isAdmin}
@@ -186,7 +175,6 @@ export default function AdminPage() {
               <CrudUsuarios
                 variant="digiturno"
                 token={token!}
-                medicos={medicos}
                 usuarios={usuarios}
                 onSaved={reload}
                 canEditDelete={isAdmin}
@@ -196,31 +184,20 @@ export default function AdminPage() {
           />
           <Route path="auditoria" element={token ? <AdminAuditoria token={token} /> : null} />
           <Route
+            path="ocupacion-vivo"
+            element={
+              token ? (
+                <ConsultoriosEnVivoPanel token={token} onTotalesChange={setMedicosEnVivo} />
+              ) : null
+            }
+          />
+          <Route
             path="digiturno/*"
             element={
               token ? <DigiturnoAdminRoutes token={token} sedes={sedes} salas={salas} /> : <Navigate to="/login" replace />
             }
           />
         </Routes>
-=======
-        )}
-        {tab === "pantallas" && (
-          <CrudPantallas token={token} pantallas={pantallas} onSaved={reload} canEditDelete={isAdmin} />
-        )}
-        {tab === "usuarios" && (
-          <CrudUsuarios
-            token={token}
-            usuarios={usuarios}
-            onSaved={reload}
-            canEditDelete={isAdmin}
-            canCreateUser={isAdmin}
-          />
-        )}
-        {tab === "auditoria" && token && <AdminAuditoria token={token} />}
-        {tab === "ocupacion_vivo" && token && (
-          <ConsultoriosEnVivoPanel token={token} onTotalesChange={setMedicosEnVivo} />
-        )}
->>>>>>> master
       </main>
     </div>
   );
@@ -1263,173 +1240,7 @@ function CrudPantallas({
   );
 }
 
-<<<<<<< HEAD
-function CrudMedicos({
-  token,
-  medicos,
-  onSaved,
-  canEditDelete,
-}: {
-  token: string;
-  medicos: Medico[];
-  onSaved: () => void;
-  canEditDelete: boolean;
-}) {
-  const [createOpen, setCreateOpen] = useState(false);
-  const [nombre, setNombre] = useState("");
-  const [edit, setEdit] = useState<Medico | null>(null);
-  const [editNombre, setEditNombre] = useState("");
-  const [editActivo, setEditActivo] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
-
-  const openCreate = () => {
-    setNombre("");
-    setCreateOpen(true);
-  };
-
-  const onCreate = async (e: FormEvent) => {
-    e.preventDefault();
-    try {
-      await api.admin.createMedico(token, { nombre, activo: true });
-      setNombre("");
-      setCreateOpen(false);
-      toast.success("Médico creado correctamente");
-      onSaved();
-    } catch {
-      toast.error("Ocurrió un error al procesar la solicitud");
-    }
-  };
-
-  const openEdit = (m: Medico) => {
-    setEdit(m);
-    setEditNombre(m.nombre);
-    setEditActivo(m.activo);
-    setFormError(null);
-  };
-
-  const onUpdate = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!edit) return;
-    setSaving(true);
-    try {
-      await api.admin.updateMedico(token, edit.id, { nombre: editNombre, activo: editActivo });
-      setEdit(null);
-      toast.success("Médico actualizado correctamente");
-      onSaved();
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : "Error al guardar");
-      toast.error("Ocurrió un error al procesar la solicitud");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const [searchNombre, setSearchNombre] = useState("");
-  const [currentPage, setCurrentPage] = useState(1);
-
-  const filteredMedicos = useMemo(() => {
-    const q = normalizeSearchText(searchNombre);
-    if (!q) return medicos;
-    return medicos.filter((m) => normalizeSearchText(m.nombre).includes(q));
-  }, [medicos, searchNombre]);
-
-  const { pageItems, totalFiltered, totalPages, safePage, startItem, endItem } = usePaginatedSlice(
-    filteredMedicos,
-    currentPage,
-  );
-
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [searchNombre]);
-
-  useEffect(() => {
-    if (currentPage > totalPages) {
-      setCurrentPage(totalPages);
-    }
-  }, [currentPage, totalPages]);
-
-  const onDelete = async (id: number) => {
-    if (!window.confirm(DELETE_CONFIRM)) return;
-    try {
-      await api.admin.deleteMedico(token, id);
-      toast.success("Médico eliminado");
-      await onSaved();
-    } catch {
-      toast.error("Ocurrió un error al procesar la solicitud");
-    }
-  };
-
-  const emptyMedicosMessage =
-    filteredMedicos.length === 0
-      ? searchNombre.trim()
-        ? "No se encontraron médicos que coincidan con la búsqueda."
-        : undefined
-      : undefined;
-
-  return (
-    <CrudSection title="Médicos" description="Profesionales que pueden llamar pacientes." onNew={openCreate} newLabel="Nuevo médico">
-      <AdminSearchInput
-        id="medicos-search"
-        value={searchNombre}
-        onChange={setSearchNombre}
-        placeholder="Buscar por nombre del médico..."
-      />
-      <EntityTable
-        headers={["ID", "Nombre", "Activo", ...actionsHeader(canEditDelete)]}
-        emptyMessage={emptyMedicosMessage}
-        footer={
-          <TablePaginationFooter
-            currentPage={safePage}
-            totalPages={totalPages}
-            totalFiltered={totalFiltered}
-            startItem={startItem}
-            endItem={endItem}
-            onPrevious={() => setCurrentPage((p) => Math.max(1, p - 1))}
-            onNext={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-          />
-        }
-        rows={pageItems.map((m) => [
-          m.id,
-          m.nombre,
-          m.activo ? "Sí" : "No",
-          ...actionsCell(canEditDelete, `actions-${m.id}`, () => openEdit(m), () => onDelete(m.id)),
-        ])}
-      />
-      <Modal
-        open={createOpen}
-        title="Nuevo médico"
-        onClose={() => setCreateOpen(false)}
-        onSubmit={onCreate}
-        submitLabel="Crear"
-      >
-        <FieldLabel>
-          Nombre
-          <input
-            className={inputClass()}
-            placeholder="Nombre del médico"
-            value={nombre}
-            onChange={(e) => setNombre(e.target.value)}
-            required
-          />
-        </FieldLabel>
-      </Modal>
-      <Modal open={!!edit} title="Editar médico" onClose={() => setEdit(null)} onSubmit={onUpdate} saving={saving}>
-        <FieldLabel>
-          Nombre
-          <input className={inputClass()} value={editNombre} onChange={(e) => setEditNombre(e.target.value)} required />
-        </FieldLabel>
-        <ToggleSwitch checked={editActivo} onChange={setEditActivo} label="Estado" />
-        {formError && <p className="text-sm text-red-600">{formError}</p>}
-      </Modal>
-    </CrudSection>
-  );
-}
-
 type UsuarioRol = "ADMIN" | "GESTOR" | "MEDICO" | "PANTALLA" | "RECEPCION" | "FACTURACION";
-=======
-type UsuarioRol = "ADMIN" | "GESTOR" | "MEDICO" | "PANTALLA";
->>>>>>> master
 
 function CrudUsuarios({
   variant = "llamador",
@@ -1467,13 +1278,8 @@ function CrudUsuarios({
   const openCreate = () => {
     setUsername("");
     setPassword("");
-<<<<<<< HEAD
     setRol(defaultCreateRol);
-    setMedicoId("");
-=======
-    setRol("MEDICO");
     setMedicoNombre("");
->>>>>>> master
     setCreateError(null);
     setCreateOpen(true);
   };
@@ -1516,7 +1322,7 @@ function CrudUsuarios({
     setEdit(u);
     setEditUsername(u.username);
     setEditPassword("");
-    setEditRol(u.rol);
+    setEditRol(u.rol as UsuarioRol);
     setEditMedicoNombre(u.medico_nombre ?? "");
     setEditActivo(u.activo);
     setFormError(null);
@@ -1558,27 +1364,17 @@ function CrudUsuarios({
   const [selectedRole, setSelectedRole] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
 
-<<<<<<< HEAD
-  const medicoNombreById = useMemo(() => {
-    const map = new Map<number, string>();
-    for (const m of medicos) map.set(m.id, m.nombre);
-    return map;
-  }, [medicos]);
-
-  const roleOptions = useMemo(() => [...moduleRoles].sort((a, b) => a.localeCompare(b)), [moduleRoles]);
-=======
-  const roleOptions = useMemo(() => {
-    const fromData = usuarios.map((u) => u.rol).filter(Boolean);
-    return [...new Set([...STANDARD_USER_ROLES, ...fromData])].sort((a, b) => a.localeCompare(b));
-  }, [usuarios]);
->>>>>>> master
-
-  const filtersActive = searchQuery.trim() !== "" || selectedRole !== "";
-
   const usuariosModulo = useMemo(
     () => usuarios.filter((u) => (moduleRoles as readonly string[]).includes(u.rol)),
     [usuarios, moduleRoles],
   );
+
+  const roleOptions = useMemo(() => {
+    const fromData = usuariosModulo.map((u) => u.rol).filter(Boolean);
+    return [...new Set([...moduleRoles, ...fromData])].sort((a, b) => a.localeCompare(b));
+  }, [usuariosModulo, moduleRoles]);
+
+  const filtersActive = searchQuery.trim() !== "" || selectedRole !== "";
 
   const filteredUsuarios = useMemo(() => {
     const q = normalizeSearchText(searchQuery);
@@ -1590,11 +1386,7 @@ function CrudUsuarios({
       const matchesIdemed = normalizeSearchText(String(u.idemed ?? "")).includes(q);
       return matchesUsername || matchesMedico || matchesIdemed;
     });
-<<<<<<< HEAD
-  }, [usuariosModulo, searchQuery, selectedRole, medicoNombreById]);
-=======
-  }, [usuarios, searchQuery, selectedRole]);
->>>>>>> master
+  }, [usuariosModulo, searchQuery, selectedRole]);
 
   const { pageItems, totalFiltered, totalPages, safePage, startItem, endItem } = usePaginatedSlice(
     filteredUsuarios,
@@ -1693,13 +1485,8 @@ function CrudUsuarios({
         rows={pageItems.map((u) => [
           u.idemed ?? "",
           u.username,
-<<<<<<< HEAD
           usuarioRolBadge(u.rol, variant),
-          variant === "digiturno" ? "—" : medicos.find((m) => m.id === u.medico_id)?.nombre ?? "-",
-=======
-          u.rol,
-          u.medico_nombre ?? "-",
->>>>>>> master
+          variant === "digiturno" ? "—" : u.medico_nombre ?? "-",
           u.activo ? "Sí" : "No",
           ...actionsCell(canEditDelete, `actions-${u.id}`, () => openEdit(u), () => onDelete(u.id)),
         ])}
@@ -1732,7 +1519,11 @@ function CrudUsuarios({
           <select
             className={inputClass()}
             value={rol}
-            onChange={(e) => setRol(e.target.value as UsuarioRol)}
+            onChange={(e) => {
+              const next = e.target.value as UsuarioRol;
+              setRol(next);
+              if (next !== "MEDICO") setMedicoNombre("");
+            }}
           >
             {variant === "llamador" ? (
               <>
@@ -1751,7 +1542,7 @@ function CrudUsuarios({
             )}
           </select>
         </FieldLabel>
-        {variant === "llamador" && rol === "MEDICO" && (
+        {rol === "MEDICO" && (
           <FieldLabel>
             Nombre del médico
             <input
@@ -1779,7 +1570,11 @@ function CrudUsuarios({
           <select
             className={inputClass()}
             value={editRol}
-            onChange={(e) => setEditRol(e.target.value as UsuarioRol)}
+            onChange={(e) => {
+              const next = e.target.value as UsuarioRol;
+              setEditRol(next);
+              if (next !== "MEDICO") setEditMedicoNombre("");
+            }}
           >
             {variant === "llamador" ? (
               <>
@@ -1798,7 +1593,7 @@ function CrudUsuarios({
             )}
           </select>
         </FieldLabel>
-        {variant === "llamador" && editRol === "MEDICO" && (
+        {editRol === "MEDICO" && (
           <FieldLabel>
             Nombre del médico
             <input

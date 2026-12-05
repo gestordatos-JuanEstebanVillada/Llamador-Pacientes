@@ -439,23 +439,15 @@ async def create_usuario(
     db: Session = Depends(get_db),
     actor: Usuario = Depends(require_admin),
 ):
-<<<<<<< HEAD
-    if body.rol == "MEDICO" and not body.medico_id:
-        raise HTTPException(status_code=400, detail="MEDICO requiere medico_id")
-    if body.rol == "PANTALLA" and body.medico_id:
-        raise HTTPException(status_code=400, detail="PANTALLA no debe tener medico_id")
-    if body.rol in ("ADMIN", "GESTOR", "PANTALLA", "RECEPCION", "FACTURACION") and body.medico_id:
-        raise HTTPException(status_code=400, detail="Este rol no debe tener medico_id")
-    medico_id = body.medico_id if body.rol == "MEDICO" else None
-=======
     username_clean = normalize_username(body.username)
     assert_username_available(db, username_clean)
     if body.rol == "PANTALLA" and (body.medico_id or body.medico_nombre):
         raise HTTPException(status_code=400, detail="PANTALLA no debe tener médico asociado")
-    if body.rol in ("ADMIN", "GESTOR", "PANTALLA") and (body.medico_id or body.medico_nombre):
+    if body.rol in ("ADMIN", "GESTOR", "PANTALLA", "RECEPCION", "FACTURACION") and (
+        body.medico_id or body.medico_nombre
+    ):
         raise HTTPException(status_code=400, detail="Este rol no debe tener médico asociado")
     medico_id = medico_id_for_usuario_body(db, body.rol, body.medico_nombre, body.medico_id)
->>>>>>> master
     row = Usuario(
         username=username_clean,
         password_hash=hash_password(body.password),

@@ -16,7 +16,6 @@ import {
   Stethoscope,
   Ticket,
   Users,
-  UserRound,
   Warehouse,
 } from "lucide-react";
 
@@ -29,7 +28,6 @@ export type AdminTab =
   | "salas"
   | "consultorios"
   | "pantallas"
-  | "medicos"
   | "usuarios"
   | "auditoria"
   | "ocupacion_vivo";
@@ -78,10 +76,7 @@ const LLAMADOR_NAV: NavCategory[] = [
   },
   {
     title: "Control de accesos",
-    items: [
-      { id: "medicos", label: "Médicos", to: "/admin/medicos", icon: <UserRound className="h-5 w-5 shrink-0" /> },
-      { id: "usuarios", label: "Usuarios", to: "/admin/usuarios", icon: <Users className="h-5 w-5 shrink-0" /> },
-    ],
+    items: [{ id: "usuarios", label: "Usuarios", to: "/admin/usuarios", icon: <Users className="h-5 w-5 shrink-0" /> }],
   },
   {
     title: "Reportes",

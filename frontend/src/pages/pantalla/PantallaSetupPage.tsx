@@ -15,6 +15,9 @@ import { useAuth } from "../../context/AuthContext";
 import { api } from "../../lib/api";
 import type { Sala, Sede } from "../../types";
 
+const selectFieldClass =
+  "mt-1.5 w-full rounded-xl border border-gray-200 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20";
+
 export default function PantallaSetupPage() {
   const { token, rol, username, logout, isAuthenticated } = useAuth();
   const navigate = useNavigate();
@@ -116,34 +119,6 @@ export default function PantallaSetupPage() {
           <p className="text-sm text-gray-500">
             Elija la sede y sala que mostrará esta pantalla. Al iniciar se habilitará el audio.
           </p>
-<<<<<<< HEAD
-          <label className="block text-sm text-slate-700">
-            Sede
-            <select className={fieldClass} value={sedeId} onChange={(e) => { setSedeId(e.target.value ? Number(e.target.value) : ""); setSalaId(""); }}>
-              <option value="">Seleccione...</option>
-              {sedes.map((s) => <option key={s.id} value={s.id}>{s.nombre}</option>)}
-            </select>
-          </label>
-          <label className="block text-sm text-slate-700">
-            Sala
-            <select className={fieldClass} value={salaId} onChange={(e) => setSalaId(e.target.value ? Number(e.target.value) : "")} disabled={sedeId === ""}>
-              <option value="">Seleccione...</option>
-              {salas.map((s) => <option key={s.id} value={s.id}>{s.nombre}</option>)}
-            </select>
-          </label>
-          <label className="block text-sm text-slate-700">
-            Modo de visualización en esta TV
-            <select
-              className={fieldClass}
-              value={modoVisualizacion}
-              onChange={(e) => setModoVisualizacion(e.target.value as PantallaModoVisualizacion)}
-            >
-              <option value="LLAMADOR">Llamador (consulta médica)</option>
-              <option value="DIGITURNO">Digiturno (fichas a ventanilla)</option>
-              <option value="AMBOS">Ambos (médico + facturación)</option>
-            </select>
-          </label>
-=======
 
           <LocationSelect
             label="Sede"
@@ -169,7 +144,18 @@ export default function PantallaSetupPage() {
             onChange={setSalaId}
           />
 
->>>>>>> master
+          <label className="block text-sm font-medium text-slate-700">
+            Modo de visualización en esta TV
+            <select
+              className={selectFieldClass}
+              value={modoVisualizacion}
+              onChange={(e) => setModoVisualizacion(e.target.value as PantallaModoVisualizacion)}
+            >
+              <option value="LLAMADOR">Llamador (consulta médica)</option>
+              <option value="DIGITURNO">Digiturno (fichas a ventanilla)</option>
+              <option value="AMBOS">Ambos (médico + facturación)</option>
+            </select>
+          </label>
           {error && <p className="text-sm text-red-600">{error}</p>}
           <button
             type="submit"

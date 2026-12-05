@@ -21,14 +21,7 @@ function abortPendingSpeech(): void {
 const MAX_TTS_PASSES = 2;
 
 /** Velocidad TTS (ligeramente por debajo del estándar para mayor claridad). */
-const TTS_SPEECH_RATE = 0.95;
-
-/** Retención global para evitar GC de Chrome/Edge cortando la locución. */
-declare global {
-  interface Window {
-    __activeUtterance?: SpeechSynthesisUtterance;
-  }
-}
+const TTS_SPEECH_RATE = 0.88;
 
 export async function resumeAudioContext(ctx: AudioContext): Promise<void> {
   if (ctx.state === "suspended") {
@@ -98,8 +91,8 @@ export function playDingDong(ctx: AudioContext): void {
     osc.start(start);
     osc.stop(start + duration + 0.05);
   };
-  playTone(659, t0, 0.38);
-  playTone(523, t0 + 0.48, 0.42);
+  playTone(660, t0, 0.35);
+  playTone(880, t0 + 0.45, 0.45);
 }
 
 /** Pausa entre ding-dong y voz TTS en Digiturno. */
@@ -175,14 +168,10 @@ export function speakPatientCallAsync(paciente: string, consultorio: string): Pr
       utter.lang = utteranceLang;
       if (voice) utter.voice = voice;
       utter.rate = TTS_SPEECH_RATE;
-      utter.volume = 1;
-      utter.pitch = 1;
-      window.__activeUtterance = utter;
 
       const onUtteranceDone = () => {
         if (utteranceEnded) return;
         utteranceEnded = true;
-        if (window.__activeUtterance === utter) window.__activeUtterance = undefined;
         if (generation !== activeSpeechGeneration) return finish();
 
         passesCompleted += 1;
