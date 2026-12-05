@@ -31,24 +31,11 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
+      selfDestroying: true,
       registerType: "autoUpdate",
       includeAssets: ["img/logo.svg", "img/logo-liga-50.png", "ding-dong.mp3"],
       workbox: {
-        globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2,mp4,webmanifest}"],
-        globIgnores: ["**/version.json"],
-        maximumFileSizeToCacheInBytes: 30 * 1024 * 1024,
-        navigateFallback: "/index.html",
-        navigateFallbackDenylist: [/^\/version\.json$/],
-        runtimeCaching: [
-          {
-            urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-            handler: "CacheFirst",
-            options: {
-              cacheName: "google-fonts-cache",
-              expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 365 },
-            },
-          },
-        ],
+        globIgnores: ["**/*"],
       },
       manifest: {
         name: "Llamador — Fundación La Liga",
