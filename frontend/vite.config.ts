@@ -1,8 +1,33 @@
-import { defineConfig } from "vite";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
 import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const buildId = Date.now().toString();
+
+function writeVersionJsonPlugin() {
+  return {
+    name: "write-version-json",
+    closeBundle() {
+      const outDir = path.resolve(__dirname, "dist");
+      fs.mkdirSync(outDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(outDir, "version.json"),
+        JSON.stringify({ buildId }),
+        "utf8",
+      );
+    },
+  };
+}
+
 export default defineConfig({
+  define: {
+    __APP_BUILD_ID__: JSON.stringify(buildId),
+  },
   plugins: [
     react(),
     VitePWA({
@@ -10,8 +35,10 @@ export default defineConfig({
       includeAssets: ["img/logo.svg", "img/logo-liga-50.png", "ding-dong.mp3"],
       workbox: {
         globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2,mp4,webmanifest}"],
+        globIgnores: ["**/version.json"],
         maximumFileSizeToCacheInBytes: 30 * 1024 * 1024,
         navigateFallback: "/index.html",
+        navigateFallbackDenylist: [/^\/version\.json$/],
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -41,6 +68,7 @@ export default defineConfig({
         ],
       },
     }),
+    writeVersionJsonPlugin(),
   ],
   server: {
     port: 5173,
