@@ -9,6 +9,8 @@ from app.schemas.common import CallCreate, CurrentCallOut
 from app.services.audit_service import registrar_auditoria
 from app.services.call_idempotency import get_recent_duplicate, remember_recent_call
 from app.services.call_service import call_to_ws_payload, create_patient_call
+from app.services.presence_service import touch_presence_from_call
+from app.websocket.admin_presence_manager import notify_consultorios_presencia_actualizada
 from app.websocket.manager import sala_manager
 
 router = APIRouter(prefix="/api/calls", tags=["calls"])
@@ -74,6 +76,9 @@ async def create_call(
     db.commit()
 
     await sala_manager.send_to_sala(sala.id, call_to_ws_payload(llamada))
+
+    touch_presence_from_call(db, user, consultorio)
+    await notify_consultorios_presencia_actualizada()
 
     sede = sala.sede
     ttl = get_settings().call_ttl_seconds

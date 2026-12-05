@@ -85,6 +85,8 @@ export interface Usuario {
   rol: Rol;
   medico_id: number | null;
   activo: boolean;
+  medico_nombre?: string | null;
+  idemed?: string | null;
 }
 
 export interface DashboardMetrics {
@@ -214,3 +216,44 @@ export interface ScreenStatusEvent {
 }
 
 export type MedicoWsMessage = ScreenStatusEvent | { type: "ping" } | { type: "pong" };
+
+export interface ConsultorioEnVivoRow {
+  consultorio_id: number;
+  numero: string;
+  descripcion: string | null;
+  ocupado: boolean;
+  usuario_id: number | null;
+  username: string | null;
+  medico_nombre: string | null;
+  connected_at: string | null;
+  minutos_conectado: number | null;
+  llamados_hoy: number;
+  ultimo_llamado_hora: string | null;
+}
+
+export interface SalaEnVivoGroup {
+  sala_id: number;
+  sala_nombre: string;
+  consultorios: ConsultorioEnVivoRow[];
+}
+
+export interface SedeEnVivoGroup {
+  sede_id: number;
+  sede_nombre: string;
+  salas: SalaEnVivoGroup[];
+}
+
+export interface ConsultoriosEnVivoTotales {
+  total_consultorios: number;
+  ocupados: number;
+  libres: number;
+  medicos_conectados: number;
+}
+
+export interface ConsultoriosEnVivoResponse {
+  actualizado_en: string;
+  totales: ConsultoriosEnVivoTotales;
+  sedes: SedeEnVivoGroup[];
+}
+
+export type AdminOcupacionWsMessage = { type: "CONSULTORIOS_PRESENCIA_ACTUALIZADA" } | { type: "ping" } | { type: "pong" };

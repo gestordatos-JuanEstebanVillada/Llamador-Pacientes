@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import {
+  Activity,
   Building2,
   ChevronLeft,
   ChevronRight,
@@ -11,7 +12,6 @@ import {
   Monitor,
   Stethoscope,
   Users,
-  UserRound,
 } from "lucide-react";
 
 import { BrandLogo } from "../BrandLogo";
@@ -22,9 +22,9 @@ export type AdminTab =
   | "salas"
   | "consultorios"
   | "pantallas"
-  | "medicos"
   | "usuarios"
-  | "auditoria";
+  | "auditoria"
+  | "ocupacion_vivo";
 
 type NavItem = {
   id: AdminTab;
@@ -56,10 +56,7 @@ const NAV_CATEGORIES: NavCategory[] = [
   },
   {
     title: "Control de accesos",
-    items: [
-      { id: "medicos", label: "Médicos", icon: <UserRound className="h-5 w-5 shrink-0" /> },
-      { id: "usuarios", label: "Usuarios", icon: <Users className="h-5 w-5 shrink-0" /> },
-    ],
+    items: [{ id: "usuarios", label: "Usuarios", icon: <Users className="h-5 w-5 shrink-0" /> }],
   },
   {
     title: "Reportes",
@@ -69,6 +66,11 @@ const NAV_CATEGORIES: NavCategory[] = [
         label: "Auditoría",
         icon: <ClipboardList className="h-5 w-5 shrink-0" />,
       },
+      {
+        id: "ocupacion_vivo",
+        label: "Ocupación en vivo",
+        icon: <Activity className="h-5 w-5 shrink-0" />,
+      },
     ],
   },
 ];
@@ -77,9 +79,16 @@ interface AdminSidebarProps {
   activeTab: AdminTab;
   onTabChange: (tab: AdminTab) => void;
   onLogout: () => void;
+  /** Punto verde en «Ocupación en vivo» cuando hay médicos conectados. */
+  medicosEnVivo?: number;
 }
 
-export function AdminSidebar({ activeTab, onTabChange, onLogout }: AdminSidebarProps) {
+export function AdminSidebar({
+  activeTab,
+  onTabChange,
+  onLogout,
+  medicosEnVivo = 0,
+}: AdminSidebarProps) {
   const [isCollapsed, setIsCollapsed] = useState(false);
 
   return (
@@ -123,6 +132,7 @@ export function AdminSidebar({ activeTab, onTabChange, onLogout }: AdminSidebarP
             <ul className="space-y-0.5">
               {category.items.map((item) => {
                 const active = activeTab === item.id;
+                const showLiveDot = item.id === "ocupacion_vivo" && medicosEnVivo > 0;
                 return (
                   <li key={item.id}>
                     <button
@@ -137,7 +147,15 @@ export function AdminSidebar({ activeTab, onTabChange, onLogout }: AdminSidebarP
                           : "text-slate-600 hover:bg-slate-50 hover:text-slate-900 rounded-xl"
                       }`}
                     >
-                      <span className={active ? "text-rose-600" : "text-slate-500"}>{item.icon}</span>
+                      <span className={`relative ${active ? "text-rose-600" : "text-slate-500"}`}>
+                        {item.icon}
+                        {showLiveDot && isCollapsed && (
+                          <span
+                            className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-white"
+                            aria-hidden
+                          />
+                        )}
+                      </span>
                       <span
                         className={`truncate whitespace-nowrap transition-all duration-200 ${
                           isCollapsed ? "w-0 opacity-0 hidden" : "opacity-100"
@@ -145,6 +163,13 @@ export function AdminSidebar({ activeTab, onTabChange, onLogout }: AdminSidebarP
                       >
                         {item.label}
                       </span>
+                      {showLiveDot && !isCollapsed && (
+                        <span
+                          className="ml-auto h-2 w-2 shrink-0 rounded-full bg-emerald-500 animate-pulse"
+                          title="Hay médicos conectados"
+                          aria-hidden
+                        />
+                      )}
                     </button>
                   </li>
                 );

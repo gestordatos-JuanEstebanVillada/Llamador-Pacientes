@@ -344,7 +344,28 @@ export const api = {
         { headers: authHeaders(token) },
       );
     },
+
+    getConsultoriosEnVivo: (token: string) =>
+      apiFetch<import("../types").ConsultoriosEnVivoResponse>("/api/admin/consultorios/en-vivo", {
+        headers: authHeaders(token),
+      }),
   },
+
+  postMedicoPresencia: (
+    token: string,
+    body: { sede_id: number; sala_id: number; consultorio_id: number },
+  ) =>
+    apiFetch<{ ok: boolean }>("/api/medicos/presencia", {
+      method: "POST",
+      headers: authHeaders(token),
+      body: JSON.stringify(body),
+    }),
+
+  deleteMedicoPresencia: (token: string) =>
+    apiFetch<{ ok: boolean }>("/api/medicos/presencia", {
+      method: "DELETE",
+      headers: authHeaders(token),
+    }),
 
   logout: (token: string) =>
     apiFetch<{ message: string }>("/api/auth/logout", {
