@@ -30,26 +30,12 @@ export default defineConfig({
   },
   plugins: [
     react(),
+    // Genera un /sw.js autodestructivo (desregistra el SW viejo y borra cachés).
+    // injectRegister:false evita que las páginas nuevas vuelvan a registrarlo (bucle de recargas).
     VitePWA({
       selfDestroying: true,
-      includeAssets: ["img/logo.svg", "img/logo-liga-50.png", "ding-dong.mp3"],
-      manifest: {
-        name: "Llamador — Fundación La Liga",
-        short_name: "Llamador",
-        description: "Pantalla de llamado de pacientes",
-        theme_color: "#e11d48",
-        background_color: "#f8fafc",
-        display: "standalone",
-        start_url: "/",
-        icons: [
-          {
-            src: "/img/logo.svg",
-            sizes: "any",
-            type: "image/svg+xml",
-            purpose: "any",
-          },
-        ],
-      },
+      injectRegister: false,
+      manifest: false,
     }),
     writeVersionJsonPlugin(),
   ],
