@@ -12,6 +12,8 @@ from app.services.call_post_tasks import (
     run_link_medico_call_background,
 )
 from app.services.call_service import call_to_ws_payload, create_patient_call
+from app.services.presence_service import touch_presence_from_call
+from app.websocket.admin_presence_manager import notify_consultorios_presencia_actualizada
 from app.websocket.manager import sala_manager
 
 router = APIRouter(prefix="/api/calls", tags=["calls"])
@@ -66,6 +68,9 @@ async def create_call(
 
     sala = llamada.consultorio.sala
     ws_payload = call_to_ws_payload(llamada)
+
+    touch_presence_from_call(db, user, consultorio)
+    await notify_consultorios_presencia_actualizada()
 
     sede = sala.sede
     ttl = get_settings().call_ttl_seconds

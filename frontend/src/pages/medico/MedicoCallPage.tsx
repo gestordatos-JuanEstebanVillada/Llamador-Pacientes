@@ -11,6 +11,7 @@ import {
   MEDICO_NO_INTERNET_MSG,
   useMedicoSalaScreenStatus,
 } from "../../hooks/useMedicoSalaScreenStatus";
+import { useMedicoPresence } from "../../hooks/useMedicoPresence";
 import { api } from "../../lib/api";
 
 export default function MedicoCallPage() {
@@ -38,6 +39,15 @@ export default function MedicoCallPage() {
     token: sessionToken ?? "",
     enabled: Boolean(sessionToken && cfg?.salaId),
   });
+
+  const presenceReady = Boolean(sessionToken && cfg?.sedeId && cfg?.salaId && cfg?.consultorioId);
+  useMedicoPresence(
+    sessionToken,
+    cfg
+      ? { sedeId: cfg.sedeId, salaId: cfg.salaId, consultorioId: cfg.consultorioId }
+      : null,
+    presenceReady,
+  );
 
   if (!sessionToken) return <Navigate to="/login" replace />;
   if (rol !== "MEDICO" && rol !== "ADMIN") return <Navigate to="/login" replace />;

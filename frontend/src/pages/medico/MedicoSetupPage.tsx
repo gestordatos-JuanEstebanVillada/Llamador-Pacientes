@@ -1,7 +1,9 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
+import { Building2, Layers, Stethoscope } from "lucide-react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
 
 import { BrandLogo } from "../../components/BrandLogo";
+import { LocationSelect, type LocationSelectOption } from "../../components/ui/LocationSelect";
 import {
   type MedicoStoredConfig,
   loadMedicoConfig,
@@ -23,10 +25,8 @@ export default function MedicoSetupPage() {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  if (!isAuthenticated || !token) return <Navigate to="/login" replace />;
-  if (rol !== "MEDICO" && rol !== "ADMIN") return <Navigate to="/login" replace />;
-
   useEffect(() => {
+    if (!token) return;
     api.getSedes(token).then(setSedes).catch(() => setError("No se pudieron cargar sedes"));
     const cfg = loadMedicoConfig();
     if (cfg) {
@@ -37,7 +37,7 @@ export default function MedicoSetupPage() {
   }, [token]);
 
   useEffect(() => {
-    if (sedeId === "") {
+    if (!token || sedeId === "") {
       setSalas([]);
       return;
     }
@@ -45,12 +45,45 @@ export default function MedicoSetupPage() {
   }, [token, sedeId]);
 
   useEffect(() => {
-    if (salaId === "") {
+    if (!token || salaId === "") {
       setConsultorios([]);
       return;
     }
-    api.getConsultorios(token, salaId).then(setConsultorios).catch(() => setError("Error consultorios"));
+    api
+      .getConsultorios(token, salaId)
+      .then(setConsultorios)
+      .catch(() => setError("Error consultorios"));
   }, [token, salaId]);
+
+  const sedeOptions = useMemo<LocationSelectOption[]>(
+    () => sedes.map((s) => ({ value: s.id, label: s.nombre })),
+    [sedes],
+  );
+
+  const salaOptions = useMemo<LocationSelectOption[]>(
+    () => salas.map((s) => ({ value: s.id, label: s.nombre })),
+    [salas],
+  );
+
+  const consultorioOptions = useMemo<LocationSelectOption[]>(
+    () =>
+      consultorios.map((c) => {
+        const label = `Consultorio ${c.numero}`;
+        const desc = c.descripcion?.trim();
+        return {
+          value: c.id,
+          label,
+          subtitle: desc && desc !== c.numero ? desc : undefined,
+          keywords: `${c.numero} ${desc ?? ""}`,
+        };
+      }),
+    [consultorios],
+  );
+
+  const canSave = sedeId !== "" && salaId !== "" && consultorioId !== "";
+
+  if (!isAuthenticated || !token) return <Navigate to="/login" replace />;
+  if (rol !== "MEDICO" && rol !== "ADMIN") return <Navigate to="/login" replace />;
 
   const onSave = async (e: FormEvent) => {
     e.preventDefault();
@@ -80,9 +113,6 @@ export default function MedicoSetupPage() {
     navigate("/medico/call", { replace: true });
   };
 
-  const fieldClass =
-    "mt-1 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-slate-800 focus:border-rose-500 focus:ring-2 focus:ring-rose-500/30 outline-none";
-
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800">
       <header className="bg-white border-b border-gray-200 px-6 py-4 flex justify-between items-center shadow-sm">
@@ -105,31 +135,59 @@ export default function MedicoSetupPage() {
         </div>
       </header>
       <main className="max-w-xl mx-auto p-6">
-        <form onSubmit={onSave} className="space-y-4 rounded-2xl border border-gray-200 bg-white p-6 shadow-lg">
+        <form
+          onSubmit={onSave}
+          className="space-y-5 overflow-visible rounded-2xl border border-gray-200 bg-white p-6 shadow-lg"
+        >
           <p className="text-sm text-gray-500">Seleccione su ubicación antes de llamar pacientes.</p>
-          <label className="block text-sm text-slate-700">
-            Sede
-            <select className={fieldClass} value={sedeId} onChange={(e) => { setSedeId(e.target.value ? Number(e.target.value) : ""); setSalaId(""); setConsultorioId(""); }}>
-              <option value="">Seleccione...</option>
-              {sedes.map((s) => <option key={s.id} value={s.id}>{s.nombre}</option>)}
-            </select>
-          </label>
-          <label className="block text-sm text-slate-700">
-            Sala
-            <select className={fieldClass} value={salaId} onChange={(e) => { setSalaId(e.target.value ? Number(e.target.value) : ""); setConsultorioId(""); }} disabled={sedeId === ""}>
-              <option value="">Seleccione...</option>
-              {salas.map((s) => <option key={s.id} value={s.id}>{s.nombre}</option>)}
-            </select>
-          </label>
-          <label className="block text-sm text-slate-700">
-            Consultorio
-            <select className={fieldClass} value={consultorioId} onChange={(e) => setConsultorioId(e.target.value ? Number(e.target.value) : "")} disabled={salaId === ""}>
-              <option value="">Seleccione...</option>
-              {consultorios.map((c) => <option key={c.id} value={c.id}>{c.numero}</option>)}
-            </select>
-          </label>
+
+          <LocationSelect
+            label="Sede"
+            icon={<Building2 className="h-4 w-4" aria-hidden />}
+            placeholder="Seleccione una sede..."
+            value={sedeId}
+            options={sedeOptions}
+            onChange={(next) => {
+              setSedeId(next);
+              setSalaId("");
+              setConsultorioId("");
+            }}
+          />
+
+          <LocationSelect
+            label="Sala / Piso"
+            icon={<Layers className="h-4 w-4" aria-hidden />}
+            placeholder={
+              sedeId === "" ? "Primero seleccione una sede" : "Seleccione una sala o piso..."
+            }
+            disabled={sedeId === ""}
+            value={salaId}
+            options={salaOptions}
+            onChange={(next) => {
+              setSalaId(next);
+              setConsultorioId("");
+            }}
+          />
+
+          <LocationSelect
+            label="Consultorio"
+            icon={<Stethoscope className="h-4 w-4" aria-hidden />}
+            placeholder={
+              salaId === "" ? "Primero seleccione una sala" : "Seleccione su consultorio..."
+            }
+            disabled={salaId === ""}
+            value={consultorioId}
+            options={consultorioOptions}
+            onChange={setConsultorioId}
+            searchThreshold={5}
+          />
+
           {error && <p className="text-sm text-red-600">{error}</p>}
-          <button type="submit" disabled={saving} className="w-full rounded-lg bg-rose-600 py-4 text-lg font-semibold text-white hover:bg-rose-700 disabled:opacity-60">
+          <button
+            type="submit"
+            disabled={saving || !canSave}
+            className="w-full rounded-xl bg-[#E11D48] py-4 text-lg font-semibold text-white transition-colors hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-50"
+          >
             {saving ? "Guardando..." : "Guardar configuración"}
           </button>
         </form>

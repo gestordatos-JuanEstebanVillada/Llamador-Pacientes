@@ -1,9 +1,11 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Building, MapPin, Pencil, Plus, Search, Trash, X } from "lucide-react";
+import { AnimatePresence, motion } from "framer-motion";
+import { Building, Building2, Layers, Pencil, Plus, Search, Trash, X } from "lucide-react";
 import toast from "react-hot-toast";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 import { AdminAuditoria } from "../components/admin/AdminAuditoria";
+import { ConsultoriosEnVivoPanel } from "../components/admin/ConsultoriosEnVivoPanel";
 import { AdminDashboard } from "../components/admin/AdminDashboard";
 import { AdminSidebar } from "../components/admin/AdminSidebar";
 import { DigiturnoAdminRoutes } from "../components/admin/digiturno/DigiturnoAdminRoutes";
@@ -13,6 +15,7 @@ import {
   type AdminPanelModule,
 } from "../constants/storage";
 import { Modal } from "../components/admin/Modal";
+import { SectionVisibilitySwitch } from "../components/admin/SectionVisibilitySwitch";
 import { ToggleSwitch } from "../components/admin/ToggleSwitch";
 import { useAuth } from "../context/AuthContext";
 import { api } from "../lib/api";
@@ -37,6 +40,7 @@ export default function AdminPage() {
   const [medicos, setMedicos] = useState<Medico[]>([]);
   const [usuarios, setUsuarios] = useState<Usuario[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [medicosEnVivo, setMedicosEnVivo] = useState(0);
 
   const reload = useCallback(async () => {
     if (!token) return;
@@ -67,6 +71,7 @@ export default function AdminPage() {
   }, [reload, token]);
 
   useEffect(() => {
+<<<<<<< HEAD
     if (location.pathname.startsWith("/admin/digiturno")) {
       if (adminModule !== "digiturno") {
         setAdminModule("digiturno");
@@ -78,6 +83,19 @@ export default function AdminPage() {
       navigate("/admin/digiturno/estadisticas", { replace: true });
     }
   }, [adminModule, location.pathname, navigate]);
+=======
+    if (!token) return;
+    const tick = () => {
+      void api.admin
+        .getConsultoriosEnVivo(token)
+        .then((r) => setMedicosEnVivo(r.totales.medicos_conectados))
+        .catch(() => {});
+    };
+    tick();
+    const id = window.setInterval(tick, 30_000);
+    return () => window.clearInterval(id);
+  }, [token]);
+>>>>>>> master
 
   if (!isAuthenticated || !token) {
     return <Navigate to="/login" replace />;
@@ -96,7 +114,16 @@ export default function AdminPage() {
 
   return (
     <div className="flex h-screen w-full overflow-hidden bg-slate-50 text-slate-800">
+<<<<<<< HEAD
       <AdminSidebar adminModule={adminModule} onModuleChange={handleModuleChange} onLogout={logout} />
+=======
+      <AdminSidebar
+        activeTab={tab}
+        onTabChange={setTab}
+        onLogout={logout}
+        medicosEnVivo={medicosEnVivo}
+      />
+>>>>>>> master
 
       <main className="flex-1 h-full min-w-0 overflow-y-auto p-6 bg-slate-50">
         {error && <p className="mb-4 text-red-600 text-sm">{error}</p>}
@@ -109,6 +136,7 @@ export default function AdminPage() {
               token ? <AdminDashboard token={token} medicos={medicos} sedes={sedes} salas={salas} /> : null
             }
           />
+<<<<<<< HEAD
           <Route
             path="sedes"
             element={<CrudSedes token={token!} sedes={sedes} onSaved={reload} canEditDelete={isAdmin} />}
@@ -174,6 +202,25 @@ export default function AdminPage() {
             }
           />
         </Routes>
+=======
+        )}
+        {tab === "pantallas" && (
+          <CrudPantallas token={token} pantallas={pantallas} onSaved={reload} canEditDelete={isAdmin} />
+        )}
+        {tab === "usuarios" && (
+          <CrudUsuarios
+            token={token}
+            usuarios={usuarios}
+            onSaved={reload}
+            canEditDelete={isAdmin}
+            canCreateUser={isAdmin}
+          />
+        )}
+        {tab === "auditoria" && token && <AdminAuditoria token={token} />}
+        {tab === "ocupacion_vivo" && token && (
+          <ConsultoriosEnVivoPanel token={token} onTotalesChange={setMedicosEnVivo} />
+        )}
+>>>>>>> master
       </main>
     </div>
   );
@@ -409,6 +456,53 @@ function actionsCell(
     : [];
 }
 
+function CollapsibleAccordionBar({
+  switchId,
+  icon,
+  title,
+  countLabel,
+  open,
+  onToggle,
+  children,
+}: {
+  switchId: string;
+  icon: ReactNode;
+  title: string;
+  countLabel: string;
+  open: boolean;
+  onToggle: (open: boolean) => void;
+  children: ReactNode;
+}) {
+  return (
+    <motion.div layout className="overflow-hidden rounded-xl border border-slate-200/80 bg-white">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-slate-50/70 px-4 py-3">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          {icon}
+          <span className="truncate font-semibold text-slate-800">{title}</span>
+          <span className="shrink-0 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
+            {countLabel}
+          </span>
+        </div>
+        <SectionVisibilitySwitch id={switchId} visible={open} onChange={onToggle} />
+      </div>
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div
+            key="body"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.22, ease: "easeInOut" }}
+            className="overflow-hidden"
+          >
+            <div className="p-3 pt-2">{children}</div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.div>
+  );
+}
+
 function groupSalasBySede(salas: Sala[], sedes: Sede[]) {
   return [...sedes]
     .sort((a, b) => a.nombre.localeCompare(b.nombre, "es"))
@@ -531,9 +625,8 @@ function CrudSedes({
   return (
     <CrudSection title="Sedes" description="Administre las sedes de la institución." onNew={openCreate} newLabel="Nueva sede">
       <EntityTable
-        headers={["ID", "Nombre", "Activo", ...actionsHeader(canEditDelete)]}
+        headers={["Nombre", "Activo", ...actionsHeader(canEditDelete)]}
         rows={sedes.map((s) => [
-          s.id,
           s.nombre,
           s.activo ? "Sí" : "No",
           ...actionsCell(canEditDelete, `actions-${s.id}`, () => openEdit(s), () => onDelete(s.id)),
@@ -602,6 +695,7 @@ function CrudSalas({
   const [editActivo, setEditActivo] = useState(true);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [openSedesSalas, setOpenSedesSalas] = useState<Record<number, boolean>>({});
 
   const openCreate = () => {
     setSedeId("");
@@ -670,24 +764,31 @@ function CrudSalas({
       {salasGrouped.length === 0 ? (
         <p className="text-sm text-slate-500">No hay salas registradas.</p>
       ) : (
-        <div className="space-y-8">
-          {salasGrouped.map(({ sede, salas: groupSalas }) => (
-            <section key={sede.id}>
-              <h3 className="mb-4 flex items-center border-b border-gray-200 pb-2 text-lg font-semibold text-slate-800">
-                <Building className="mr-2 h-5 w-5 shrink-0 text-rose-600" aria-hidden />
-                {sede.nombre}
-              </h3>
-              <EntityTable
-                headers={["ID", "Nombre", "Activo", ...actionsHeader(canEditDelete)]}
-                rows={groupSalas.map((s) => [
-                  s.id,
-                  s.nombre,
-                  s.activo ? "Sí" : "No",
-                  ...actionsCell(canEditDelete, `actions-${s.id}`, () => openEdit(s), () => onDelete(s.id)),
-                ])}
-              />
-            </section>
-          ))}
+        <div className="space-y-4">
+          {salasGrouped.map(({ sede, salas: groupSalas }) => {
+            const open = Boolean(openSedesSalas[sede.id]);
+            const count = groupSalas.length;
+            return (
+              <CollapsibleAccordionBar
+                key={sede.id}
+                switchId={`salas-sede-${sede.id}`}
+                icon={<Building2 className="h-5 w-5 shrink-0 text-[#E11D48]" aria-hidden />}
+                title={sede.nombre}
+                countLabel={`${count} ${count === 1 ? "sala" : "salas"}`}
+                open={open}
+                onToggle={(v) => setOpenSedesSalas((prev) => ({ ...prev, [sede.id]: v }))}
+              >
+                <EntityTable
+                  headers={["Nombre", "Activo", ...actionsHeader(canEditDelete)]}
+                  rows={groupSalas.map((s) => [
+                    s.nombre,
+                    s.activo ? "Sí" : "No",
+                    ...actionsCell(canEditDelete, `actions-${s.id}`, () => openEdit(s), () => onDelete(s.id)),
+                  ])}
+                />
+              </CollapsibleAccordionBar>
+            );
+          })}
         </div>
       )}
       <Modal
@@ -779,6 +880,7 @@ function CrudConsultorios({
   const [editActivo, setEditActivo] = useState(true);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [openPisosConsultorios, setOpenPisosConsultorios] = useState<Record<number, boolean>>({});
 
   const salasForSede = (id: number | "") =>
     id === "" ? [] : salas.filter((s) => s.sede_id === id);
@@ -887,25 +989,39 @@ function CrudConsultorios({
                 <Building className="mr-2 h-5 w-5 shrink-0 text-slate-500" aria-hidden />
                 {sedeGroup.sedeName}
               </h3>
-              <div className="space-y-6 pl-2 md:pl-4">
-                {sedeGroup.salas.map((salaGroup) => (
-                  <div key={salaGroup.salaId}>
-                    <h4 className="mb-2 flex items-center text-base font-bold text-slate-700">
-                      <MapPin className="mr-2 h-4 w-4 shrink-0 text-rose-500" aria-hidden />
-                      {salaGroup.salaName}
-                    </h4>
-                    <EntityTable
-                      headers={["ID", "Número", "Descripción", "Activo", ...actionsHeader(canEditDelete)]}
-                      rows={salaGroup.consultorios.map((c) => [
-                        c.id,
-                        c.numero,
-                        c.descripcion ?? "-",
-                        c.activo ? "Sí" : "No",
-                        ...actionsCell(canEditDelete, `actions-${c.id}`, () => openEdit(c), () => onDelete(c.id)),
-                      ])}
-                    />
-                  </div>
-                ))}
+              <div className="mt-4 space-y-3 pl-0 md:pl-2">
+                {sedeGroup.salas.map((salaGroup) => {
+                  const open = Boolean(openPisosConsultorios[salaGroup.salaId]);
+                  const count = salaGroup.consultorios.length;
+                  return (
+                    <CollapsibleAccordionBar
+                      key={salaGroup.salaId}
+                      switchId={`consultorios-sala-${salaGroup.salaId}`}
+                      icon={<Layers className="h-4 w-4 shrink-0 text-[#E11D48]" aria-hidden />}
+                      title={salaGroup.salaName}
+                      countLabel={`${count} ${count === 1 ? "consultorio" : "consultorios"}`}
+                      open={open}
+                      onToggle={(v) =>
+                        setOpenPisosConsultorios((prev) => ({ ...prev, [salaGroup.salaId]: v }))
+                      }
+                    >
+                      <EntityTable
+                        headers={["Número", "Descripción", "Activo", ...actionsHeader(canEditDelete)]}
+                        rows={salaGroup.consultorios.map((c) => [
+                          c.numero,
+                          c.descripcion ?? "-",
+                          c.activo ? "Sí" : "No",
+                          ...actionsCell(
+                            canEditDelete,
+                            `actions-${c.id}`,
+                            () => openEdit(c),
+                            () => onDelete(c.id),
+                          ),
+                        ])}
+                      />
+                    </CollapsibleAccordionBar>
+                  );
+                })}
               </div>
             </section>
           ))}
@@ -1107,9 +1223,8 @@ function CrudPantallas({
       newLabel="Nueva pantalla"
     >
       <EntityTable
-        headers={["ID", "Nombre", "Código / URL", "Activo", ...actionsHeader(canEditDelete)]}
+        headers={["Nombre", "Código / URL", "Activo", ...actionsHeader(canEditDelete)]}
         rows={pantallas.map((p) => [
-          p.id,
           p.nombre,
           p.codigo,
           p.activo ? "Sí" : "No",
@@ -1148,6 +1263,7 @@ function CrudPantallas({
   );
 }
 
+<<<<<<< HEAD
 function CrudMedicos({
   token,
   medicos,
@@ -1311,11 +1427,13 @@ function CrudMedicos({
 }
 
 type UsuarioRol = "ADMIN" | "GESTOR" | "MEDICO" | "PANTALLA" | "RECEPCION" | "FACTURACION";
+=======
+type UsuarioRol = "ADMIN" | "GESTOR" | "MEDICO" | "PANTALLA";
+>>>>>>> master
 
 function CrudUsuarios({
   variant = "llamador",
   token,
-  medicos,
   usuarios,
   onSaved,
   canEditDelete,
@@ -1323,7 +1441,6 @@ function CrudUsuarios({
 }: {
   variant?: "llamador" | "digiturno";
   token: string;
-  medicos: Medico[];
   usuarios: Usuario[];
   onSaved: () => void;
   canEditDelete: boolean;
@@ -1335,14 +1452,14 @@ function CrudUsuarios({
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [rol, setRol] = useState<UsuarioRol>("MEDICO");
-  const [medicoId, setMedicoId] = useState<number | "">("");
+  const [medicoNombre, setMedicoNombre] = useState("");
   const [createError, setCreateError] = useState<string | null>(null);
 
   const [edit, setEdit] = useState<Usuario | null>(null);
   const [editUsername, setEditUsername] = useState("");
   const [editPassword, setEditPassword] = useState("");
   const [editRol, setEditRol] = useState<UsuarioRol>("MEDICO");
-  const [editMedicoId, setEditMedicoId] = useState<number | "">("");
+  const [editMedicoNombre, setEditMedicoNombre] = useState("");
   const [editActivo, setEditActivo] = useState(true);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -1350,8 +1467,13 @@ function CrudUsuarios({
   const openCreate = () => {
     setUsername("");
     setPassword("");
+<<<<<<< HEAD
     setRol(defaultCreateRol);
     setMedicoId("");
+=======
+    setRol("MEDICO");
+    setMedicoNombre("");
+>>>>>>> master
     setCreateError(null);
     setCreateOpen(true);
   };
@@ -1364,27 +1486,29 @@ function CrudUsuarios({
   const onCreate = async (e: FormEvent) => {
     e.preventDefault();
     setCreateError(null);
-    if (rol === "MEDICO" && medicoId === "") {
-      setCreateError("Seleccione el médico asociado");
+    const usernameNorm = username.trim().toUpperCase();
+    if (rol === "MEDICO" && !medicoNombre.trim()) {
+      setCreateError("Ingresa el nombre del médico");
       return;
     }
     try {
       await api.admin.createUsuario(token, {
-        username,
+        username: usernameNorm,
         password,
         rol,
-        medico_id: rol === "MEDICO" ? Number(medicoId) : null,
+        medico_nombre: rol === "MEDICO" ? medicoNombre.trim().toUpperCase() : null,
         activo: true,
       });
       setUsername("");
       setPassword("");
-      setMedicoId("");
+      setMedicoNombre("");
       setCreateOpen(false);
       toast.success("Usuario creado correctamente");
       onSaved();
     } catch (err) {
-      setCreateError(err instanceof Error ? err.message : "Error al crear usuario");
-      toast.error("Ocurrió un error al procesar la solicitud");
+      const msg = err instanceof Error ? err.message : "Error al crear usuario";
+      setCreateError(msg);
+      toast.error(msg);
     }
   };
 
@@ -1393,7 +1517,7 @@ function CrudUsuarios({
     setEditUsername(u.username);
     setEditPassword("");
     setEditRol(u.rol);
-    setEditMedicoId(u.medico_id ?? "");
+    setEditMedicoNombre(u.medico_nombre ?? "");
     setEditActivo(u.activo);
     setFormError(null);
   };
@@ -1401,18 +1525,18 @@ function CrudUsuarios({
   const onUpdate = async (e: FormEvent) => {
     e.preventDefault();
     if (!edit) return;
-    if (editRol === "MEDICO" && editMedicoId === "") {
-      setFormError("Seleccione el médico asociado");
+    if (editRol === "MEDICO" && !editMedicoNombre.trim()) {
+      setFormError("Ingresa el nombre del médico");
       return;
     }
     setSaving(true);
     setFormError(null);
     try {
       const payload: Record<string, unknown> = {
-        username: editUsername,
+        username: editUsername.trim().toUpperCase(),
         rol: editRol,
         activo: editActivo,
-        medico_id: editRol === "MEDICO" ? Number(editMedicoId) : null,
+        medico_nombre: editRol === "MEDICO" ? editMedicoNombre.trim().toUpperCase() : null,
       };
       if (editPassword.trim()) {
         payload.password = editPassword;
@@ -1422,8 +1546,9 @@ function CrudUsuarios({
       toast.success("Usuario actualizado correctamente");
       onSaved();
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : "Error al guardar");
-      toast.error("Ocurrió un error al procesar la solicitud");
+      const msg = err instanceof Error ? err.message : "Error al guardar";
+      setFormError(msg);
+      toast.error(msg);
     } finally {
       setSaving(false);
     }
@@ -1433,6 +1558,7 @@ function CrudUsuarios({
   const [selectedRole, setSelectedRole] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
 
+<<<<<<< HEAD
   const medicoNombreById = useMemo(() => {
     const map = new Map<number, string>();
     for (const m of medicos) map.set(m.id, m.nombre);
@@ -1440,6 +1566,12 @@ function CrudUsuarios({
   }, [medicos]);
 
   const roleOptions = useMemo(() => [...moduleRoles].sort((a, b) => a.localeCompare(b)), [moduleRoles]);
+=======
+  const roleOptions = useMemo(() => {
+    const fromData = usuarios.map((u) => u.rol).filter(Boolean);
+    return [...new Set([...STANDARD_USER_ROLES, ...fromData])].sort((a, b) => a.localeCompare(b));
+  }, [usuarios]);
+>>>>>>> master
 
   const filtersActive = searchQuery.trim() !== "" || selectedRole !== "";
 
@@ -1454,12 +1586,15 @@ function CrudUsuarios({
       if (selectedRole && u.rol !== selectedRole) return false;
       if (!q) return true;
       const matchesUsername = normalizeSearchText(u.username).includes(q);
-      const medicoNombre =
-        u.medico_id != null ? medicoNombreById.get(u.medico_id) ?? "" : "";
-      const matchesMedico = normalizeSearchText(medicoNombre || "-").includes(q);
-      return matchesUsername || matchesMedico;
+      const matchesMedico = normalizeSearchText(u.medico_nombre ?? "").includes(q);
+      const matchesIdemed = normalizeSearchText(String(u.idemed ?? "")).includes(q);
+      return matchesUsername || matchesMedico || matchesIdemed;
     });
+<<<<<<< HEAD
   }, [usuariosModulo, searchQuery, selectedRole, medicoNombreById]);
+=======
+  }, [usuarios, searchQuery, selectedRole]);
+>>>>>>> master
 
   const { pageItems, totalFiltered, totalPages, safePage, startItem, endItem } = usePaginatedSlice(
     filteredUsuarios,
@@ -1515,7 +1650,7 @@ function CrudUsuarios({
             id="usuarios-search-unified"
             value={searchQuery}
             onChange={setSearchQuery}
-            placeholder="Buscar por usuario o nombre de médico..."
+            placeholder="Buscar por usuario, médico o IDEMED..."
           />
         </div>
         <select
@@ -1542,7 +1677,7 @@ function CrudUsuarios({
         )}
       </div>
       <EntityTable
-        headers={["ID", "Usuario", "Rol", "Médico", "Activo", ...actionsHeader(canEditDelete)]}
+        headers={["IDEMED", "Usuario", "Rol", "Médico", "Activo", ...actionsHeader(canEditDelete)]}
         emptyMessage={emptyUsuariosMessage}
         footer={
           <TablePaginationFooter
@@ -1556,10 +1691,15 @@ function CrudUsuarios({
           />
         }
         rows={pageItems.map((u) => [
-          u.id,
+          u.idemed ?? "",
           u.username,
+<<<<<<< HEAD
           usuarioRolBadge(u.rol, variant),
           variant === "digiturno" ? "—" : medicos.find((m) => m.id === u.medico_id)?.nombre ?? "-",
+=======
+          u.rol,
+          u.medico_nombre ?? "-",
+>>>>>>> master
           u.activo ? "Sí" : "No",
           ...actionsCell(canEditDelete, `actions-${u.id}`, () => openEdit(u), () => onDelete(u.id)),
         ])}
@@ -1613,15 +1753,14 @@ function CrudUsuarios({
         </FieldLabel>
         {variant === "llamador" && rol === "MEDICO" && (
           <FieldLabel>
-            Médico asociado
-            <select className={inputClass()} value={medicoId} onChange={(e) => setMedicoId(Number(e.target.value))} required>
-              <option value="">Médico...</option>
-              {medicos.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.nombre}
-                </option>
-              ))}
-            </select>
+            Nombre del médico
+            <input
+              className={inputClass()}
+              placeholder="Ej. JUAN PEREZ GOMEZ"
+              value={medicoNombre}
+              onChange={(e) => setMedicoNombre(e.target.value)}
+              required
+            />
           </FieldLabel>
         )}
         {createError && <p className="text-sm text-red-600">{createError}</p>}
@@ -1661,15 +1800,14 @@ function CrudUsuarios({
         </FieldLabel>
         {variant === "llamador" && editRol === "MEDICO" && (
           <FieldLabel>
-            Médico asociado
-            <select className={inputClass()} value={editMedicoId} onChange={(e) => setEditMedicoId(Number(e.target.value))} required>
-              <option value="">Médico...</option>
-              {medicos.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.nombre}
-                </option>
-              ))}
-            </select>
+            Nombre del médico
+            <input
+              className={inputClass()}
+              placeholder="Ej. JUAN PEREZ GOMEZ"
+              value={editMedicoNombre}
+              onChange={(e) => setEditMedicoNombre(e.target.value)}
+              required
+            />
           </FieldLabel>
         )}
         <ToggleSwitch checked={editActivo} onChange={setEditActivo} label="Estado" />

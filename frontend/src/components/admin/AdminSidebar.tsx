@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import {
+  Activity,
   Building2,
   ChevronDown,
   ChevronLeft,
@@ -30,7 +31,8 @@ export type AdminTab =
   | "pantallas"
   | "medicos"
   | "usuarios"
-  | "auditoria";
+  | "auditoria"
+  | "ocupacion_vivo";
 
 export type DigiturnoAdminTab =
   | "estadisticas"
@@ -83,7 +85,15 @@ const LLAMADOR_NAV: NavCategory[] = [
   },
   {
     title: "Reportes",
-    items: [{ id: "auditoria", label: "Auditoría", to: "/admin/auditoria", icon: <ClipboardList className="h-5 w-5 shrink-0" /> }],
+    items: [
+      { id: "auditoria", label: "Auditoría", to: "/admin/auditoria", icon: <ClipboardList className="h-5 w-5 shrink-0" /> },
+      {
+        id: "ocupacion_vivo",
+        label: "Ocupación en vivo",
+        to: "/admin/ocupacion-vivo",
+        icon: <Activity className="h-5 w-5 shrink-0" />,
+      },
+    ],
   },
 ];
 
@@ -158,6 +168,8 @@ interface AdminSidebarProps {
   adminModule: AdminPanelModule;
   onModuleChange: (module: AdminPanelModule) => void;
   onLogout: () => void;
+  /** Punto verde en «Ocupación en vivo» cuando hay médicos conectados. */
+  medicosEnVivo?: number;
 }
 
 const VENTANILLAS_BASE = "/admin/digiturno/ventanillas";
@@ -166,7 +178,16 @@ function isVentanillasGestiónActive(pathname: string): boolean {
   return pathname === VENTANILLAS_BASE || pathname === `${VENTANILLAS_BASE}/`;
 }
 
-export function AdminSidebar({ adminModule, onModuleChange, onLogout }: AdminSidebarProps) {
+function isNavItemActive(pathname: string, to: string): boolean {
+  return pathname === to || pathname.startsWith(`${to}/`);
+}
+
+export function AdminSidebar({
+  adminModule,
+  onModuleChange,
+  onLogout,
+  medicosEnVivo = 0,
+}: AdminSidebarProps) {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const location = useLocation();
   const nav = adminModule === "digiturno" ? DIGITURNO_NAV : LLAMADOR_NAV;
@@ -262,8 +283,8 @@ export function AdminSidebar({ adminModule, onModuleChange, onLogout }: AdminSid
                 const childActive =
                   ventanillasSection && location.pathname.startsWith(VENTANILLAS_BASE);
                 const active =
-                  !ventanillasSection &&
-                  (location.pathname === item.to || location.pathname.startsWith(`${item.to}/`));
+                  !ventanillasSection && isNavItemActive(location.pathname, item.to);
+                const showLiveDot = item.id === "ocupacion_vivo" && medicosEnVivo > 0;
 
                 if (ventanillasSection) {
                   return (
@@ -327,7 +348,15 @@ export function AdminSidebar({ adminModule, onModuleChange, onLogout }: AdminSid
                           : "text-slate-600 hover:bg-slate-50 hover:text-slate-900 rounded-xl"
                       }`}
                     >
-                      <span className={active ? "text-rose-600" : "text-slate-500"}>{item.icon}</span>
+                      <span className={`relative ${active ? "text-rose-600" : "text-slate-500"}`}>
+                        {item.icon}
+                        {showLiveDot && isCollapsed && (
+                          <span
+                            className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-white"
+                            aria-hidden
+                          />
+                        )}
+                      </span>
                       <span
                         className={`truncate whitespace-nowrap transition-all duration-200 ${
                           isCollapsed ? "w-0 opacity-0 hidden" : "opacity-100"
@@ -335,6 +364,13 @@ export function AdminSidebar({ adminModule, onModuleChange, onLogout }: AdminSid
                       >
                         {item.label}
                       </span>
+                      {showLiveDot && !isCollapsed && (
+                        <span
+                          className="ml-auto h-2 w-2 shrink-0 rounded-full bg-emerald-500 animate-pulse"
+                          title="Hay médicos conectados"
+                          aria-hidden
+                        />
+                      )}
                     </Link>
                   </li>
                 );

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   Bar,
   BarChart,
@@ -12,7 +13,9 @@ import {
 } from "recharts";
 import { Building2, CalendarDays, Monitor, PhoneCall, Stethoscope } from "lucide-react";
 
+import { DoctorSearchSelect } from "./DoctorSearchSelect";
 import { ProduccionMedicosPanel } from "./ProduccionMedicosPanel";
+import { SectionVisibilitySwitch } from "./SectionVisibilitySwitch";
 import { api } from "../../lib/api";
 import {
   formatHourLabelBogota,
@@ -181,6 +184,7 @@ export function AdminDashboard({
   const [doctorPage, setDoctorPage] = useState(1);
   const [doctorDetail, setDoctorDetail] = useState<DoctorDashboardDetail | null>(null);
   const [doctorLoading, setDoctorLoading] = useState(false);
+  const [mostrarActividadMedico, setMostrarActividadMedico] = useState(false);
 
   const loadKpis = useCallback(async () => {
     setKpiLoading(true);
@@ -450,138 +454,151 @@ export function AdminDashboard({
 
       <ProduccionMedicosPanel token={token} />
 
-      <section className="rounded-xl border border-gray-100 bg-white p-5 shadow-sm">
-        <div className="flex flex-col lg:flex-row lg:items-end gap-4 mb-6">
-          <div className="flex-1">
-            <h3 className="text-base font-semibold text-slate-800">Actividad por médico</h3>
-            <p className="text-xs text-gray-500 mt-1">Más recientes primero</p>
-            <p className="text-sm text-gray-500 mt-1">Detalle paginado por día (Colombia)</p>
+      <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <div className="flex items-start gap-3">
+            <div className="rounded-xl bg-rose-50 p-2.5 text-[#E11D48]">
+              <Stethoscope className="h-5 w-5" aria-hidden />
+            </div>
+            <div>
+              <h3 className="text-lg font-semibold text-slate-800">Actividad por médico</h3>
+              <p className="mt-0.5 text-sm text-slate-500">
+                Más recientes primero · Detalle paginado por día (Colombia)
+              </p>
+            </div>
           </div>
-          <div className="grid gap-2 sm:grid-cols-3 lg:min-w-[640px]">
-            <label className="text-xs text-gray-600">
-              Médico
-              <select
-                className={selectClass}
-                value={selectedMedicoId}
-                onChange={(e) =>
-                  setSelectedMedicoId(e.target.value ? Number(e.target.value) : "")
-                }
-              >
-                <option value="">Filtrar actividad por Médico…</option>
-                {medicos
-                  .filter((m) => m.activo)
-                  .map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.nombre}
-                    </option>
-                  ))}
-              </select>
-            </label>
-            <label className="text-xs text-gray-600">
-              Fecha
-              <input
-                type="date"
-                className={selectClass}
-                value={activityDate}
-                onChange={(e) => setActivityDate(e.target.value)}
-              />
-            </label>
-          </div>
+          <SectionVisibilitySwitch
+            id="switch-actividad-medico"
+            visible={mostrarActividadMedico}
+            onChange={setMostrarActividadMedico}
+          />
         </div>
 
-        {selectedMedicoId === "" && (
-          <div className="flex flex-col items-center justify-center py-12 text-gray-400">
-            <Building2 className="h-10 w-10 mb-3 opacity-60" aria-hidden />
-            <p className="text-sm">Seleccione un médico y una fecha</p>
-          </div>
-        )}
-
-        {selectedMedicoId !== "" && doctorLoading && (
-          <div className="space-y-3">
-            {[1, 2, 3].map((i) => (
-              <SkeletonBlock key={i} className="h-12" />
-            ))}
-          </div>
-        )}
-
-        {selectedMedicoId !== "" && !doctorLoading && doctorDetail && (
-          <div>
-            <div className="mb-4 flex flex-wrap items-baseline gap-2 border-b border-gray-100 pb-4">
-              <p className="text-lg font-semibold text-slate-800">{doctorDetail.medico_nombre}</p>
-              <span className="text-sm text-gray-500">
-                · {doctorDetail.total_records} registro(s) ·{" "}
-                {formatLongDateFromIso(doctorDetail.fecha)}
-              </span>
-            </div>
-
-            {doctorDetail.data.length === 0 ? (
-              <p className="text-sm text-gray-500">Sin llamadas en esta fecha.</p>
-            ) : (
-              <>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead className="bg-gray-50 text-gray-600">
-                      <tr>
-                        <th className="text-left px-3 py-3 font-medium">Hora (CO)</th>
-                        <th className="text-left px-3 py-3 font-medium">Paciente</th>
-                        <th className="text-left px-3 py-3 font-medium">Consultorio</th>
-                        <th className="text-left px-3 py-3 font-medium">Sala</th>
-                        <th className="text-left px-3 py-3 font-medium">Estado</th>
-                      </tr>
-                    </thead>
-                    <tbody className="text-slate-800">
-                      {doctorDetail.data.map((row, idx) => (
-                        <tr key={`${row.fecha_llamada}-${idx}`} className="border-b border-gray-100">
-                          <td className="px-3 py-2.5 tabular-nums whitespace-nowrap">
-                            {formatTimeBogota(row.fecha_llamada)}
-                          </td>
-                          <td className="px-3 py-2.5 font-medium">{row.paciente_nombre}</td>
-                          <td className="px-3 py-2.5">{row.consultorio_numero}</td>
-                          <td className="px-3 py-2.5">{row.sala_nombre}</td>
-                          <td className="px-3 py-2.5">
-                            <span
-                              className={
-                                row.estado === "ACTIVA"
-                                  ? "inline-flex rounded-full bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700"
-                                  : "inline-flex rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-600"
-                              }
-                            >
-                              {row.estado === "ACTIVA" ? "Activa" : "Finalizada"}
-                            </span>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+        <AnimatePresence initial={false}>
+          {mostrarActividadMedico && (
+            <motion.div
+              key="actividad-body"
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: "auto", opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.25, ease: "easeInOut" }}
+              className="overflow-hidden"
+            >
+              <div className="mt-6">
+                <div className="mb-6 grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <DoctorSearchSelect
+                    medicos={medicos}
+                    value={selectedMedicoId}
+                    onChange={setSelectedMedicoId}
+                  />
+                  <label className="text-xs font-medium text-slate-600">
+                    Fecha
+                    <input
+                      type="date"
+                      className="mt-1 flex h-11 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-800 focus:border-[#E11D48] focus:outline-none focus:ring-2 focus:ring-rose-100"
+                      value={activityDate}
+                      onChange={(e) => setActivityDate(e.target.value)}
+                    />
+                  </label>
                 </div>
 
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-gray-100 pt-4">
-                  <p className="text-sm text-gray-500">
-                    Página {doctorDetail.current_page} de {doctorDetail.total_pages}
-                  </p>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      disabled={doctorDetail.current_page <= 1}
-                      onClick={() => setDoctorPage((p) => Math.max(1, p - 1))}
-                      className="rounded-lg border border-gray-200 px-3 py-1.5 text-sm text-slate-700 hover:bg-gray-50 disabled:opacity-40"
-                    >
-                      Anterior
-                    </button>
-                    <button
-                      type="button"
-                      disabled={doctorDetail.current_page >= doctorDetail.total_pages}
-                      onClick={() => setDoctorPage((p) => p + 1)}
-                      className="rounded-lg border border-gray-200 px-3 py-1.5 text-sm text-slate-700 hover:bg-gray-50 disabled:opacity-40"
-                    >
-                      Siguiente
-                    </button>
+                {selectedMedicoId === "" && (
+                  <div className="flex flex-col items-center justify-center py-12 text-slate-400">
+                    <Stethoscope className="mb-3 h-10 w-10 opacity-60" aria-hidden />
+                    <p className="text-sm">Seleccione un médico y una fecha</p>
                   </div>
-                </div>
-              </>
-            )}
-          </div>
-        )}
+                )}
+
+                {selectedMedicoId !== "" && doctorLoading && (
+                  <div className="space-y-3">
+                    {[1, 2, 3].map((i) => (
+                      <SkeletonBlock key={i} className="h-12" />
+                    ))}
+                  </div>
+                )}
+
+                {selectedMedicoId !== "" && !doctorLoading && doctorDetail && (
+                  <div>
+                    <div className="mb-4 flex flex-wrap items-baseline gap-2 border-b border-slate-100 pb-4">
+                      <p className="text-lg font-semibold text-slate-800">{doctorDetail.medico_nombre}</p>
+                      <span className="text-sm text-slate-500">
+                        · {doctorDetail.total_records} registro(s) ·{" "}
+                        {formatLongDateFromIso(doctorDetail.fecha)}
+                      </span>
+                    </div>
+
+                    {doctorDetail.data.length === 0 ? (
+                      <p className="text-sm text-slate-500">Sin llamadas en esta fecha.</p>
+                    ) : (
+                      <>
+                        <div className="overflow-x-auto rounded-xl border border-slate-100">
+                          <table className="w-full text-sm">
+                            <thead className="bg-slate-50 text-slate-600">
+                              <tr>
+                                <th className="px-3 py-3 text-left font-medium">Hora (CO)</th>
+                                <th className="px-3 py-3 text-left font-medium">Paciente</th>
+                                <th className="px-3 py-3 text-left font-medium">Consultorio</th>
+                                <th className="px-3 py-3 text-left font-medium">Sala</th>
+                                <th className="px-3 py-3 text-left font-medium">Estado</th>
+                              </tr>
+                            </thead>
+                            <tbody className="text-slate-800">
+                              {doctorDetail.data.map((row, idx) => (
+                                <tr key={`${row.fecha_llamada}-${idx}`} className="border-b border-slate-100">
+                                  <td className="whitespace-nowrap px-3 py-2.5 tabular-nums">
+                                    {formatTimeBogota(row.fecha_llamada)}
+                                  </td>
+                                  <td className="px-3 py-2.5 font-medium">{row.paciente_nombre}</td>
+                                  <td className="px-3 py-2.5">{row.consultorio_numero}</td>
+                                  <td className="px-3 py-2.5">{row.sala_nombre}</td>
+                                  <td className="px-3 py-2.5">
+                                    <span
+                                      className={
+                                        row.estado === "ACTIVA"
+                                          ? "inline-flex rounded-full bg-rose-50 px-2 py-0.5 text-xs font-medium text-rose-700"
+                                          : "inline-flex rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-600"
+                                      }
+                                    >
+                                      {row.estado === "ACTIVA" ? "Activa" : "Finalizada"}
+                                    </span>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+
+                        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+                          <p className="text-sm text-slate-500">
+                            Página {doctorDetail.current_page} de {doctorDetail.total_pages}
+                          </p>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              disabled={doctorDetail.current_page <= 1}
+                              onClick={() => setDoctorPage((p) => Math.max(1, p - 1))}
+                              className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                            >
+                              Anterior
+                            </button>
+                            <button
+                              type="button"
+                              disabled={doctorDetail.current_page >= doctorDetail.total_pages}
+                              onClick={() => setDoctorPage((p) => p + 1)}
+                              className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                            >
+                              Siguiente
+                            </button>
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </section>
     </div>
   );

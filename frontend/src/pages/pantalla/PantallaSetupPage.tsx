@@ -1,7 +1,9 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
+import { Building2, Layers } from "lucide-react";
 import { Navigate, useNavigate } from "react-router-dom";
 
 import { BrandLogo } from "../../components/BrandLogo";
+import { LocationSelect, type LocationSelectOption } from "../../components/ui/LocationSelect";
 import {
   type PantallaModoVisualizacion,
   type PantallaStoredConfig,
@@ -24,10 +26,8 @@ export default function PantallaSetupPage() {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  if (!isAuthenticated || !token) return <Navigate to="/login" replace />;
-  if (rol !== "PANTALLA" && rol !== "ADMIN") return <Navigate to="/login" replace />;
-
   useEffect(() => {
+    if (!token) return;
     api.getSedes(token).then(setSedes).catch(() => setError("No se pudieron cargar sedes"));
     const cfg = loadPantallaConfig();
     if (cfg) {
@@ -38,12 +38,27 @@ export default function PantallaSetupPage() {
   }, [token]);
 
   useEffect(() => {
-    if (sedeId === "") {
+    if (!token || sedeId === "") {
       setSalas([]);
       return;
     }
     api.getSalas(token, sedeId).then(setSalas).catch(() => setError("No se pudieron cargar salas"));
   }, [token, sedeId]);
+
+  const sedeOptions = useMemo<LocationSelectOption[]>(
+    () => sedes.map((s) => ({ value: s.id, label: s.nombre })),
+    [sedes],
+  );
+
+  const salaOptions = useMemo<LocationSelectOption[]>(
+    () => salas.map((s) => ({ value: s.id, label: s.nombre })),
+    [salas],
+  );
+
+  const canStart = sedeId !== "" && salaId !== "";
+
+  if (!isAuthenticated || !token) return <Navigate to="/login" replace />;
+  if (rol !== "PANTALLA" && rol !== "ADMIN") return <Navigate to="/login" replace />;
 
   const onStart = async (e: FormEvent) => {
     e.preventDefault();
@@ -79,9 +94,6 @@ export default function PantallaSetupPage() {
     }
   };
 
-  const fieldClass =
-    "mt-1 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-slate-800 focus:border-rose-500 focus:ring-2 focus:ring-rose-500/30 outline-none";
-
   return (
     <div className="min-h-screen bg-gradient-to-br from-rose-50 via-white to-rose-100 text-slate-800 flex flex-col">
       <header className="bg-white/80 border-b border-gray-200 px-6 py-4 flex justify-between items-center">
@@ -97,10 +109,14 @@ export default function PantallaSetupPage() {
         </button>
       </header>
       <main className="flex-1 flex items-center justify-center p-6">
-        <form onSubmit={onStart} className="w-full max-w-md space-y-4 rounded-2xl border border-gray-200 bg-white p-8 shadow-lg">
+        <form
+          onSubmit={onStart}
+          className="w-full max-w-md space-y-5 overflow-visible rounded-2xl border border-gray-200 bg-white p-8 shadow-lg"
+        >
           <p className="text-sm text-gray-500">
             Elija la sede y sala que mostrará esta pantalla. Al iniciar se habilitará el audio.
           </p>
+<<<<<<< HEAD
           <label className="block text-sm text-slate-700">
             Sede
             <select className={fieldClass} value={sedeId} onChange={(e) => { setSedeId(e.target.value ? Number(e.target.value) : ""); setSalaId(""); }}>
@@ -127,8 +143,39 @@ export default function PantallaSetupPage() {
               <option value="AMBOS">Ambos (médico + facturación)</option>
             </select>
           </label>
+=======
+
+          <LocationSelect
+            label="Sede"
+            icon={<Building2 className="h-4 w-4" aria-hidden />}
+            placeholder="Seleccione una sede..."
+            value={sedeId}
+            options={sedeOptions}
+            onChange={(next) => {
+              setSedeId(next);
+              setSalaId("");
+            }}
+          />
+
+          <LocationSelect
+            label="Sala"
+            icon={<Layers className="h-4 w-4" aria-hidden />}
+            placeholder={
+              sedeId === "" ? "Primero seleccione una sede" : "Seleccione una sala o piso..."
+            }
+            disabled={sedeId === ""}
+            value={salaId}
+            options={salaOptions}
+            onChange={setSalaId}
+          />
+
+>>>>>>> master
           {error && <p className="text-sm text-red-600">{error}</p>}
-          <button type="submit" disabled={saving} className="w-full rounded-lg bg-rose-600 py-4 text-lg font-semibold text-white hover:bg-rose-700 disabled:opacity-60">
+          <button
+            type="submit"
+            disabled={saving || !canStart}
+            className="w-full rounded-xl bg-[#E11D48] py-4 text-lg font-semibold text-white transition-colors hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-50"
+          >
             {saving ? "Iniciando..." : "Iniciar pantalla"}
           </button>
         </form>

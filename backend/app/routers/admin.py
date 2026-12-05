@@ -30,6 +30,14 @@ from app.schemas.common import (
 )
 from app.services.audit_query import list_auditoria
 from app.services.audit_service import registrar_auditoria
+from app.services.presence_service import build_consultorios_en_vivo
+from app.services.usuario_admin_service import (
+    assert_username_available,
+    build_usuario_out,
+    build_usuarios_out,
+    medico_id_for_usuario_body,
+    normalize_username,
+)
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -422,16 +430,7 @@ def delete_medico(medico_id: int, db: Session = Depends(get_db), _=Depends(requi
 @router.get("/usuarios", response_model=list[UsuarioOut])
 def list_usuarios(db: Session = Depends(get_db), _=Depends(require_admin_panel)):
     users = db.query(Usuario).filter(Usuario.activo == 1).order_by(Usuario.username).all()
-    return [
-        UsuarioOut(
-            id=u.id,
-            username=u.username,
-            rol=u.rol,
-            medico_id=u.medico_id,
-            activo=bool(u.activo),
-        )
-        for u in users
-    ]
+    return build_usuarios_out(db, users)
 
 
 @router.post("/usuarios", response_model=UsuarioOut, status_code=status.HTTP_201_CREATED)
@@ -440,6 +439,7 @@ async def create_usuario(
     db: Session = Depends(get_db),
     actor: Usuario = Depends(require_admin),
 ):
+<<<<<<< HEAD
     if body.rol == "MEDICO" and not body.medico_id:
         raise HTTPException(status_code=400, detail="MEDICO requiere medico_id")
     if body.rol == "PANTALLA" and body.medico_id:
@@ -447,8 +447,17 @@ async def create_usuario(
     if body.rol in ("ADMIN", "GESTOR", "PANTALLA", "RECEPCION", "FACTURACION") and body.medico_id:
         raise HTTPException(status_code=400, detail="Este rol no debe tener medico_id")
     medico_id = body.medico_id if body.rol == "MEDICO" else None
+=======
+    username_clean = normalize_username(body.username)
+    assert_username_available(db, username_clean)
+    if body.rol == "PANTALLA" and (body.medico_id or body.medico_nombre):
+        raise HTTPException(status_code=400, detail="PANTALLA no debe tener médico asociado")
+    if body.rol in ("ADMIN", "GESTOR", "PANTALLA") and (body.medico_id or body.medico_nombre):
+        raise HTTPException(status_code=400, detail="Este rol no debe tener médico asociado")
+    medico_id = medico_id_for_usuario_body(db, body.rol, body.medico_nombre, body.medico_id)
+>>>>>>> master
     row = Usuario(
-        username=body.username,
+        username=username_clean,
         password_hash=hash_password(body.password),
         rol=body.rol,
         medico_id=medico_id,
@@ -466,13 +475,7 @@ async def create_usuario(
     )
     db.commit()
     db.refresh(row)
-    return UsuarioOut(
-        id=row.id,
-        username=row.username,
-        rol=row.rol,
-        medico_id=row.medico_id,
-        activo=bool(row.activo),
-    )
+    return build_usuario_out(db, row)
 
 
 @router.put("/usuarios/{usuario_id}", response_model=UsuarioOut)
@@ -483,35 +486,40 @@ def update_usuario(
     if not row:
         raise HTTPException(status_code=404, detail="Usuario no encontrado")
     if body.username is not None:
-        clash = (
-            db.query(Usuario)
-            .filter(Usuario.username == body.username, Usuario.id != usuario_id)
-            .first()
-        )
-        if clash:
-            raise HTTPException(status_code=400, detail="El nombre de usuario ya existe")
-        row.username = body.username
+        username_clean = normalize_username(body.username)
+        assert_username_available(db, username_clean, exclude_id=usuario_id)
+        row.username = username_clean
     if body.password:
         row.password_hash = hash_password(body.password)
+    next_rol = body.rol if body.rol is not None else row.rol
     if body.rol is not None:
         row.rol = body.rol
         if body.rol in ("ADMIN", "GESTOR", "PANTALLA", "RECEPCION", "FACTURACION"):
             row.medico_id = None
-    if body.medico_id is not None:
-        row.medico_id = body.medico_id
+    if next_rol == "MEDICO":
+        if body.medico_nombre is not None or body.medico_id is not None:
+            row.medico_id = medico_id_for_usuario_body(
+                db,
+                "MEDICO",
+                body.medico_nombre,
+                body.medico_id,
+                existing_medico_id=row.medico_id,
+            )
+        elif body.rol == "MEDICO" and not row.medico_id:
+            raise HTTPException(
+                status_code=400,
+                detail="Debes ingresar el nombre del médico para usuarios con rol MEDICO.",
+            )
     if body.activo is not None:
         row.activo = _bool_to_int(body.activo)
     if row.rol == "MEDICO" and not row.medico_id:
-        raise HTTPException(status_code=400, detail="MEDICO requiere medico_id")
+        raise HTTPException(
+            status_code=400,
+            detail="Debes ingresar el nombre del médico para usuarios con rol MEDICO.",
+        )
     db.commit()
     db.refresh(row)
-    return UsuarioOut(
-        id=row.id,
-        username=row.username,
-        rol=row.rol,
-        medico_id=row.medico_id,
-        activo=bool(row.activo),
-    )
+    return build_usuario_out(db, row)
 
 
 @router.delete("/usuarios/{usuario_id}", response_model=MessageOut)
@@ -562,6 +570,14 @@ def list_usuarios_por_rol(
         ]
 
     return [UsuarioFiltroOut(id=u.id, nombre=u.username) for u in rows]
+
+
+@router.get("/consultorios/en-vivo")
+def get_consultorios_en_vivo(
+    db: Session = Depends(get_db),
+    _=Depends(require_admin_panel),
+):
+    return build_consultorios_en_vivo(db)
 
 
 @router.get("/auditoria", response_model=AuditoriaListOut)

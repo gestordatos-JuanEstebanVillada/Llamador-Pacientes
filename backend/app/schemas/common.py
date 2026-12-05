@@ -113,6 +113,7 @@ class UsuarioCreate(BaseModel):
     password: str = Field(..., min_length=6, max_length=128)
     rol: str = Field(..., pattern="^(ADMIN|GESTOR|MEDICO|PANTALLA|RECEPCION|FACTURACION)$")
     medico_id: int | None = None
+    medico_nombre: str | None = None
     activo: bool = True
 
 
@@ -123,6 +124,7 @@ class UsuarioUpdate(BaseModel):
         None, pattern="^(ADMIN|GESTOR|MEDICO|PANTALLA|RECEPCION|FACTURACION)$"
     )
     medico_id: int | None = None
+    medico_nombre: str | None = None
     activo: bool | None = None
 
 
@@ -132,8 +134,16 @@ class UsuarioOut(BaseModel):
     rol: str
     medico_id: int | None
     activo: bool
+    medico_nombre: str | None = None
+    idemed: str | None = None
 
     model_config = {"from_attributes": True}
+
+
+class MedicoPresenceIn(BaseModel):
+    sede_id: int
+    sala_id: int
+    consultorio_id: int
 
 
 class LoginRequest(BaseModel):
