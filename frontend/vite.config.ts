@@ -32,11 +32,7 @@ export default defineConfig({
     react(),
     VitePWA({
       selfDestroying: true,
-      registerType: "autoUpdate",
       includeAssets: ["img/logo.svg", "img/logo-liga-50.png", "ding-dong.mp3"],
-      workbox: {
-        globIgnores: ["**/*"],
-      },
       manifest: {
         name: "Llamador — Fundación La Liga",
         short_name: "Llamador",
