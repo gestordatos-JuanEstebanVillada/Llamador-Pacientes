@@ -5,20 +5,11 @@ import { BrowserRouter } from "react-router-dom";
 import App from "./App";
 import "./index.css";
 
-const RELOADED_BUILD_KEY = "app_reloaded_build";
+const RELOADED_BUILD_KEY = "reloaded_build";
+const VERSION_POLL_MS = 60_000;
 
 async function verifyLatestBuild(): Promise<void> {
   try {
-    if ("serviceWorker" in navigator) {
-      const registrations = await navigator.serviceWorker.getRegistrations();
-      await Promise.all(registrations.map((reg) => reg.unregister()));
-    }
-
-    if ("caches" in window) {
-      const keys = await window.caches.keys();
-      await Promise.all(keys.map((k) => window.caches.delete(k)));
-    }
-
     const res = await fetch(`/version.json?t=${Date.now()}`, { cache: "no-store" });
     if (!res.ok) return;
 
@@ -41,10 +32,17 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 
-// Chrome puede restaurar la página desde bfcache sin volver a ejecutar el script.
-window.addEventListener("pageshow", (e) => {
-  if (e.persisted) void verifyLatestBuild();
+window.addEventListener("focus", () => {
+  void verifyLatestBuild();
 });
+
+window.addEventListener("pageshow", () => {
+  void verifyLatestBuild();
+});
+
+window.setInterval(() => {
+  void verifyLatestBuild();
+}, VERSION_POLL_MS);
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
