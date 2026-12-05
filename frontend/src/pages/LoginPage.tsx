@@ -77,6 +77,21 @@ export default function LoginPage() {
           >
             {loading ? "Ingresando..." : "Iniciar sesión"}
           </button>
+
+          <div className="mt-5 border-t border-slate-100 pt-4">
+            <p className="text-center text-[11px] leading-relaxed text-slate-400 sm:text-xs">
+              ¿Aún no tienes usuario? Comunícate con el área de Sistemas o envía un correo a{" "}
+              <a
+                href="https://mail.google.com/mail/?view=cm&fs=1&to=gestor.datos@laliga.org.co&su=Solicitud%20de%20usuario%20-%20Llamador%20pacientes"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-slate-500 underline decoration-slate-300 underline-offset-2 transition-colors hover:text-[#E11D48] hover:decoration-[#E11D48]"
+              >
+                gestor.datos@laliga.org.co
+              </a>{" "}
+              para crear tu usuario.
+            </p>
+          </div>
         </form>
       </div>
     </div>
