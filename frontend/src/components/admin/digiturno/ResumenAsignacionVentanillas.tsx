@@ -8,7 +8,13 @@ import {
   AlertCircle,
 } from "lucide-react";
 
+import { AdminLoader } from "../AdminLoader";
 import type { DigiturnoAsignacionResumen, DigiturnoLetraMini } from "../../../types";
+import {
+  ListaItemsSalaColapsable,
+  salaKeyFor,
+  useSalasExpandidas,
+} from "./salaListaColapsable";
 
 function Kpi({
   label,
@@ -52,17 +58,29 @@ export function ResumenAsignacionVentanillas({
   data,
   loading,
   sedeLabel,
+  sedeId,
+  salaId,
   onConfigurarPiso,
   onIrAAsignar,
 }: {
   data: DigiturnoAsignacionResumen | null;
   loading: boolean;
   sedeLabel: string;
+  sedeId: number | "";
+  salaId: number | "";
   onConfigurarPiso: (sedeId: number, salaId: number) => void;
   onIrAAsignar: (sedeId: number, salaId: number, ventanillaId?: number) => void;
 }) {
+  const { salasExpandidas, toggleExpandirSala, expandirSala } = useSalasExpandidas(sedeId, salaId);
+
   if (loading) {
-    return <p className="text-sm text-slate-500">Cargando resumen…</p>;
+    return (
+      <AdminLoader
+        variant="compact"
+        mensaje="Cargando configuración de ventanillas..."
+        subtitulo=""
+      />
+    );
   }
   if (!data) {
     return null;
@@ -165,11 +183,25 @@ export function ResumenAsignacionVentanillas({
                   {sala.ventanillas.length === 0 ? (
                     <p className="text-sm text-slate-500">No hay ventanillas registradas en este piso.</p>
                   ) : (
-                    <motion.div layout className="space-y-2">
-                      {sala.ventanillas.map((v) => {
+                    <ListaItemsSalaColapsable
+                      items={sala.ventanillas}
+                      itemKey={(v) => v.id}
+                      estaExpandida={Boolean(
+                        salasExpandidas[salaKeyFor(sede.sede_id, sala.sala_id)],
+                      )}
+                      onToggleExpand={() =>
+                        toggleExpandirSala(salaKeyFor(sede.sede_id, sala.sala_id))
+                      }
+                      onDragOverExpand={() =>
+                        expandirSala(salaKeyFor(sede.sede_id, sala.sala_id))
+                      }
+                      labelMas={(ocultos) =>
+                        `Ver ${ocultos} ${ocultos === 1 ? "ventanilla más" : "ventanillas más"}`
+                      }
+                      renderItem={(v) => {
                         const letras = v.letras;
-                        const visibles = letras.slice(0, 3);
-                        const hayMas = letras.length > 3;
+                        const primera = letras[0];
+                        const hayMas = letras.length >= 2;
                         const tituloCompleto = letras
                           .map((l) => `${l.letra} · ${l.nombre_eps}`)
                           .join(" | ");
@@ -177,7 +209,6 @@ export function ResumenAsignacionVentanillas({
                         return (
                           <motion.button
                             layout
-                            key={v.id}
                             type="button"
                             onClick={() => onIrAAsignar(sede.sede_id, sala.sala_id, v.id)}
                             className="group flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl border border-slate-200/90 bg-white px-3.5 py-2.5 text-left transition-all hover:border-[#E11D48]/60 hover:bg-rose-50/30"
@@ -203,9 +234,7 @@ export function ResumenAsignacionVentanillas({
                                 </>
                               ) : (
                                 <span className="flex flex-wrap items-center justify-end gap-1.5">
-                                  {visibles.map((l) => (
-                                    <LetraPill key={l.id} letra={l} />
-                                  ))}
+                                  {primera && <LetraPill letra={primera} />}
                                   {hayMas && (
                                     <span
                                       className="inline-flex items-center rounded-full border border-slate-200 bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-700"
@@ -223,8 +252,8 @@ export function ResumenAsignacionVentanillas({
                             </span>
                           </motion.button>
                         );
-                      })}
-                    </motion.div>
+                      }}
+                    />
                   )}
                 </div>
               ))}

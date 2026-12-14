@@ -48,6 +48,13 @@ def _authenticate_digiturno_operativo_token(token: str, db: Session) -> Usuario 
     return user
 
 
+def _authenticate_admin_panel_token(token: str, db: Session) -> Usuario | None:
+    user = _user_from_ws_token(token, db)
+    if not user or user.rol not in ("ADMIN", "GESTOR"):
+        return None
+    return user
+
+
 @router.websocket("/ws/salas/{sala_id}")
 async def sala_websocket(
     websocket: WebSocket,
@@ -66,50 +73,46 @@ async def sala_websocket(
             await websocket.close(code=4404)
             return
 
-        await sala_manager.connect(
-            sala_id,
-            websocket,
-            role="PANTALLA",
-            sede_id=sala.sede_id,
-        )
-        await sala_manager.broadcast_screen_status(sala_id)
-
+        sede_id = sala.sede_id
         current = get_current_call_for_sala(db, sala_id)
-        if current:
-            await websocket.send_text(
-                json.dumps(
-                    {**call_to_ws_payload(current), "play_audio": False},
-                    default=str,
-                )
-            )
-        else:
-            await websocket.send_text(json.dumps({"type": "idle"}))
-
-        ping_task = asyncio.create_task(_ping_loop(websocket, settings.ws_ping_interval))
-
-        try:
-            while True:
-                msg = await websocket.receive_text()
-                if msg.strip().lower() == "ping":
-                    sala_manager.touch_screen(websocket)
-                    await websocket.send_text(json.dumps({"type": "pong"}))
-                else:
-                    try:
-                        parsed = json.loads(msg)
-                    except json.JSONDecodeError:
-                        continue
-                    if isinstance(parsed, dict) and parsed.get("type") == "ping":
-                        sala_manager.touch_screen(websocket)
-                        await websocket.send_text(json.dumps({"type": "pong"}))
-        except WebSocketDisconnect:
-            pass
-        finally:
-            ping_task.cancel()
-            was_screen = await sala_manager.disconnect(sala_id, websocket)
-            if was_screen:
-                await sala_manager.broadcast_screen_status(sala_id)
+        current_payload = (
+            {**call_to_ws_payload(current), "play_audio": False} if current else {"type": "idle"}
+        )
     finally:
         db.close()
+
+    await sala_manager.connect(
+        sala_id,
+        websocket,
+        role="PANTALLA",
+        sede_id=sede_id,
+    )
+    await sala_manager.broadcast_screen_status(sala_id)
+    await websocket.send_text(json.dumps(current_payload, default=str))
+
+    ping_task = asyncio.create_task(_ping_loop(websocket, settings.ws_ping_interval))
+
+    try:
+        while True:
+            msg = await websocket.receive_text()
+            if msg.strip().lower() == "ping":
+                sala_manager.touch_screen(websocket)
+                await websocket.send_text(json.dumps({"type": "pong"}))
+            else:
+                try:
+                    parsed = json.loads(msg)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(parsed, dict) and parsed.get("type") == "ping":
+                    sala_manager.touch_screen(websocket)
+                    await websocket.send_text(json.dumps({"type": "pong"}))
+    except WebSocketDisconnect:
+        pass
+    finally:
+        ping_task.cancel()
+        was_screen = await sala_manager.disconnect(sala_id, websocket)
+        if was_screen:
+            await sala_manager.broadcast_screen_status(sala_id)
 
 
 @router.websocket("/ws/digiturno/salas/{sala_id}")
@@ -130,41 +133,43 @@ async def digiturno_sala_websocket(
             await websocket.close(code=4404)
             return
 
-        await sala_manager.connect(
-            sala_id,
-            websocket,
-            role="OPERATIVO",
-            sede_id=sala.sede_id,
-        )
-
-        await websocket.send_text(
-            json.dumps(
-                {"type": "digiturno_ws_ready", "sala_id": sala_id},
-                default=str,
-            )
-        )
-
-        ping_task = asyncio.create_task(_ping_loop(websocket, settings.ws_ping_interval))
-
-        try:
-            while True:
-                msg = await websocket.receive_text()
-                if msg.strip().lower() == "ping":
-                    await websocket.send_text(json.dumps({"type": "pong"}))
-                else:
-                    try:
-                        parsed = json.loads(msg)
-                    except json.JSONDecodeError:
-                        continue
-                    if isinstance(parsed, dict) and parsed.get("type") == "ping":
-                        await websocket.send_text(json.dumps({"type": "pong"}))
-        except WebSocketDisconnect:
-            pass
-        finally:
-            ping_task.cancel()
-            await sala_manager.disconnect(sala_id, websocket)
+        sede_id = sala.sede_id
     finally:
         db.close()
+
+    await sala_manager.connect(
+        sala_id,
+        websocket,
+        role="OPERATIVO",
+        sede_id=sede_id,
+    )
+
+    await websocket.send_text(
+        json.dumps(
+            {"type": "digiturno_ws_ready", "sala_id": sala_id},
+            default=str,
+        )
+    )
+
+    ping_task = asyncio.create_task(_ping_loop(websocket, settings.ws_ping_interval))
+
+    try:
+        while True:
+            msg = await websocket.receive_text()
+            if msg.strip().lower() == "ping":
+                await websocket.send_text(json.dumps({"type": "pong"}))
+            else:
+                try:
+                    parsed = json.loads(msg)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(parsed, dict) and parsed.get("type") == "ping":
+                    await websocket.send_text(json.dumps({"type": "pong"}))
+    except WebSocketDisconnect:
+        pass
+    finally:
+        ping_task.cancel()
+        await sala_manager.disconnect(sala_id, websocket)
 
 
 @router.websocket("/ws/medicos/salas/{sala_id}")
@@ -185,46 +190,41 @@ async def medico_sala_websocket(
             await websocket.close(code=4404)
             return
 
-        await sala_manager.connect(
-            sala_id,
-            websocket,
-            role="MEDICO",
-            sede_id=sala.sede_id,
-        )
-
-        active = await sala_manager.active_screen_count(sala_id)
-        await websocket.send_text(
-            json.dumps(sala_manager.screen_status_payload(sala_id, active), default=str)
-        )
-
-        ping_task = asyncio.create_task(_ping_loop(websocket, settings.ws_ping_interval))
-
-        try:
-            while True:
-                msg = await websocket.receive_text()
-                if msg.strip().lower() == "ping":
-                    await websocket.send_text(json.dumps({"type": "pong"}))
-                else:
-                    try:
-                        parsed = json.loads(msg)
-                    except json.JSONDecodeError:
-                        continue
-                    if isinstance(parsed, dict) and parsed.get("type") == "ping":
-                        await websocket.send_text(json.dumps({"type": "pong"}))
-        except WebSocketDisconnect:
-            pass
-        finally:
-            ping_task.cancel()
-            await sala_manager.disconnect(sala_id, websocket)
+        sede_id = sala.sede_id
     finally:
         db.close()
 
+    await sala_manager.connect(
+        sala_id,
+        websocket,
+        role="MEDICO",
+        sede_id=sede_id,
+    )
 
-def _authenticate_admin_panel_token(token: str, db: Session) -> Usuario | None:
-    user = _user_from_ws_token(token, db)
-    if not user or user.rol not in ("ADMIN", "GESTOR"):
-        return None
-    return user
+    active = await sala_manager.active_screen_count(sala_id)
+    await websocket.send_text(
+        json.dumps(sala_manager.screen_status_payload(sala_id, active), default=str)
+    )
+
+    ping_task = asyncio.create_task(_ping_loop(websocket, settings.ws_ping_interval))
+
+    try:
+        while True:
+            msg = await websocket.receive_text()
+            if msg.strip().lower() == "ping":
+                await websocket.send_text(json.dumps({"type": "pong"}))
+            else:
+                try:
+                    parsed = json.loads(msg)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(parsed, dict) and parsed.get("type") == "ping":
+                    await websocket.send_text(json.dumps({"type": "pong"}))
+    except WebSocketDisconnect:
+        pass
+    finally:
+        ping_task.cancel()
+        await sala_manager.disconnect(sala_id, websocket)
 
 
 @router.websocket("/ws/admin/ocupacion")
@@ -238,21 +238,21 @@ async def admin_ocupacion_websocket(
         if not user:
             await websocket.close(code=4401)
             return
-
-        await admin_presence_manager.connect(websocket)
-        ping_task = asyncio.create_task(_ping_loop(websocket, settings.ws_ping_interval))
-        try:
-            while True:
-                msg = await websocket.receive_text()
-                if msg.strip().lower() == "ping":
-                    await websocket.send_text(json.dumps({"type": "pong"}))
-        except WebSocketDisconnect:
-            pass
-        finally:
-            ping_task.cancel()
-            await admin_presence_manager.disconnect(websocket)
     finally:
         db.close()
+
+    await admin_presence_manager.connect(websocket)
+    ping_task = asyncio.create_task(_ping_loop(websocket, settings.ws_ping_interval))
+    try:
+        while True:
+            msg = await websocket.receive_text()
+            if msg.strip().lower() == "ping":
+                await websocket.send_text(json.dumps({"type": "pong"}))
+    except WebSocketDisconnect:
+        pass
+    finally:
+        ping_task.cancel()
+        await admin_presence_manager.disconnect(websocket)
 
 
 async def _ping_loop(websocket: WebSocket, interval: int) -> None:

@@ -126,7 +126,8 @@ export function DoctorSearchSelect({
               />
               <input
                 ref={searchRef}
-                type="search"
+                type="text"
+                autoComplete="off"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Escribe el nombre del médico..."
@@ -136,7 +137,7 @@ export function DoctorSearchSelect({
                 <button
                   type="button"
                   onClick={() => setQuery("")}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+                  className="search-clear-btn"
                   aria-label="Limpiar búsqueda"
                 >
                   <X className="h-4 w-4" aria-hidden />

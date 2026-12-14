@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import type { MedicoWsMessage, ScreenStatusEvent } from "../types";
 
-const RECONNECT_MS = 3_000;
+const BACKOFF_INITIAL_MS = 1_500;
+const BACKOFF_MAX_MS = 15_000;
 
 function medicoWsUrl(salaId: number, token: string): string {
   const proto = window.location.protocol === "https:" ? "wss" : "ws";
@@ -31,8 +32,6 @@ export function useMedicoSalaScreenStatus({ salaId, token, enabled }: Options) {
     typeof navigator !== "undefined" ? navigator.onLine : true,
   );
 
-  const retryRef = useRef(0);
-
   useEffect(() => {
     const onOnline = () => setBrowserOnline(true);
     const onOffline = () => setBrowserOnline(false);
@@ -47,34 +46,52 @@ export function useMedicoSalaScreenStatus({ salaId, token, enabled }: Options) {
   useEffect(() => {
     if (!enabled || !salaId || !token) return;
 
-    let cancelled = false;
+    let isMounted = true;
     let ws: WebSocket | null = null;
-    let reconnectTimer: number | undefined;
+    let reconnectTimer: number | null = null;
+    let retryDelay = BACKOFF_INITIAL_MS;
 
     const applyStatus = (event: ScreenStatusEvent) => {
       setScreenOnline(event.online);
       setActiveScreens(event.active_screens);
     };
 
+    const clearReconnect = () => {
+      if (reconnectTimer != null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+    };
+
     const connect = () => {
-      if (cancelled) return;
+      if (!isMounted) return;
+
+      if (ws) {
+        ws.onopen = null;
+        ws.onmessage = null;
+        ws.onclose = null;
+        ws.onerror = null;
+        ws.close();
+        ws = null;
+      }
+
       ws = new WebSocket(medicoWsUrl(salaId, token));
 
       ws.onopen = () => {
-        if (cancelled) return;
-        retryRef.current = 0;
+        if (!isMounted) return;
+        retryDelay = BACKOFF_INITIAL_MS;
         setWsConnected(true);
       };
 
       ws.onmessage = (ev) => {
-        if (cancelled) return;
+        if (!isMounted) return;
         try {
           const raw = ev.data;
           if (typeof raw === "string" && raw.trim().toLowerCase() === "pong") return;
           const msg = JSON.parse(raw) as MedicoWsMessage;
           if (msg.type === "pong") return;
           if (msg.type === "ping") {
-            ws?.send("ping");
+            if (ws?.readyState === WebSocket.OPEN) ws.send("ping");
             return;
           }
           const status = parseScreenStatus(msg);
@@ -85,26 +102,43 @@ export function useMedicoSalaScreenStatus({ salaId, token, enabled }: Options) {
       };
 
       ws.onclose = () => {
-        if (cancelled) return;
+        if (!isMounted) return;
         setWsConnected(false);
+        if (ws) {
+          ws.onopen = null;
+          ws.onmessage = null;
+          ws.onclose = null;
+          ws.onerror = null;
+          ws = null;
+        }
+        if (!enabled || !salaId || !token) return;
+        clearReconnect();
         const delay =
           typeof navigator !== "undefined" && !navigator.onLine
-            ? RECONNECT_MS
-            : Math.min(30_000, RECONNECT_MS * 2 ** retryRef.current);
-        retryRef.current += 1;
+            ? BACKOFF_INITIAL_MS
+            : retryDelay;
+        retryDelay = Math.min(retryDelay * 2, BACKOFF_MAX_MS);
         reconnectTimer = window.setTimeout(connect, delay);
       };
 
-      ws.onerror = () => ws?.close();
+      ws.onerror = () => {
+        ws?.close();
+      };
     };
 
     connect();
 
     return () => {
-      cancelled = true;
-      if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer);
-      ws?.close();
-      ws = null;
+      isMounted = false;
+      clearReconnect();
+      if (ws) {
+        ws.onopen = null;
+        ws.onmessage = null;
+        ws.onclose = null;
+        ws.onerror = null;
+        ws.close();
+        ws = null;
+      }
     };
   }, [enabled, salaId, token]);
 

@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { motion } from "framer-motion";
-import { GripVertical } from "lucide-react";
+import { ChevronDown, ChevronUp } from "lucide-react";
 import toast from "react-hot-toast";
 
+import { AdminLoader } from "../AdminLoader";
+import { CustomSelect } from "../../ui/CustomSelect";
 import { api } from "../../../lib/api";
+import { LetrasCatalogoAsignacionSection } from "./LetrasCatalogoAsignacionSection";
 import { ResumenAsignacionVentanillas } from "./ResumenAsignacionVentanillas";
 import type {
   DigiturnoAsignacionResumen,
@@ -14,8 +18,7 @@ import type {
   Sede,
 } from "../../../types";
 
-const inputClass =
-  "mt-1 w-full rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm shadow-sm focus:border-rose-300 focus:outline-none focus:ring-2 focus:ring-rose-100";
+const LIMITE_VISIBLE_LETRAS = 5;
 
 export function VentanillaLetraAsignacionPanel({
   token,
@@ -26,8 +29,10 @@ export function VentanillaLetraAsignacionPanel({
   sedes: Sede[];
   salas: Sala[];
 }) {
-  const [sedeId, setSedeId] = useState<number | "">("");
-  const [salaId, setSalaId] = useState<number | "">("");
+  const location = useLocation();
+  const navState = location.state as { sedeId?: number; salaId?: number } | null;
+  const [sedeId, setSedeId] = useState<number | "">(navState?.sedeId ?? "");
+  const [salaId, setSalaId] = useState<number | "">(navState?.salaId ?? "");
   const [data, setData] = useState<DigiturnoAsignacionVentanillas | null>(null);
   const [resumen, setResumen] = useState<DigiturnoAsignacionResumen | null>(null);
   const [loading, setLoading] = useState(false);
@@ -35,6 +40,7 @@ export function VentanillaLetraAsignacionPanel({
   const [dragLetra, setDragLetra] = useState<DigiturnoLetraMini | null>(null);
   const [dragOverVentanillaId, setDragOverVentanillaId] = useState<number | null>(null);
   const [highlightedVentanillaId, setHighlightedVentanillaId] = useState<number | null>(null);
+  const [expandedVentanillas, setExpandedVentanillas] = useState<Record<number, boolean>>({});
   const ventanillaCardRefs = useRef<Map<number, HTMLDivElement>>(new Map());
 
   const salasFiltradas = useMemo(
@@ -48,6 +54,11 @@ export function VentanillaLetraAsignacionPanel({
   }, [sedes, sedeId]);
 
   const showResumen = salaId === "";
+
+  const volverAlResumen = () => {
+    setSalaId("");
+    setHighlightedVentanillaId(null);
+  };
 
   const reloadResumen = useCallback(async () => {
     if (!showResumen) {
@@ -102,6 +113,10 @@ export function VentanillaLetraAsignacionPanel({
       void reload();
     }
   }, [showResumen, reload]);
+
+  useEffect(() => {
+    setExpandedVentanillas({});
+  }, [sedeId, salaId]);
 
   const patchVentanilla = (ventanillaId: number, letras: DigiturnoLetraMini[]) => {
     setData((prev) => {
@@ -219,40 +234,44 @@ export function VentanillaLetraAsignacionPanel({
         <p className="mt-1 text-sm text-slate-500">
           Arrastre letras/EPS del catálogo hacia cada ventanilla. Una misma letra puede atender varias ventanillas.
         </p>
-        <div className="mt-4 grid gap-3 md:grid-cols-2">
+        {!showResumen && (
+          <button
+            type="button"
+            onClick={volverAlResumen}
+            className="mb-4 mt-4 inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:bg-slate-50"
+          >
+            ← Volver
+          </button>
+        )}
+        <div className={`grid gap-3 md:grid-cols-2 ${showResumen ? "mt-4" : ""}`}>
           <label className="text-sm font-medium text-slate-700">
             Sede
-            <select
-              className={inputClass}
+            <CustomSelect
+              className="mt-1"
               value={sedeId}
-              onChange={(e) => {
-                const v = e.target.value;
+              placeholder="Todas las sedes"
+              options={[
+                { value: "", label: "Todas las sedes" },
+                ...sedes.map((s) => ({ value: s.id, label: s.nombre })),
+              ]}
+              onChange={(v) => {
                 setSedeId(v === "" ? "" : Number(v));
                 setSalaId("");
               }}
-            >
-              <option value="">Todas las sedes</option>
-              {sedes.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.nombre}
-                </option>
-              ))}
-            </select>
+            />
           </label>
           <label className="text-sm font-medium text-slate-700">
             Piso / Sala
-            <select
-              className={inputClass}
+            <CustomSelect
+              className="mt-1"
               value={salaId}
-              onChange={(e) => setSalaId(e.target.value ? Number(e.target.value) : "")}
-            >
-              <option value="">Selecciona piso o sala…</option>
-              {salasFiltradas.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.nombre}
-                </option>
-              ))}
-            </select>
+              placeholder="Selecciona piso o sala…"
+              options={[
+                { value: "", label: "Selecciona piso o sala…" },
+                ...salasFiltradas.map((s) => ({ value: s.id, label: s.nombre })),
+              ]}
+              onChange={(v) => setSalaId(v === "" ? "" : Number(v))}
+            />
           </label>
         </div>
       </div>
@@ -262,41 +281,25 @@ export function VentanillaLetraAsignacionPanel({
           data={resumen}
           loading={loadingResumen}
           sedeLabel={sedeLabel}
+          sedeId={sedeId}
+          salaId={salaId}
           onConfigurarPiso={onConfigurarPiso}
           onIrAAsignar={handleIrAAsignar}
         />
       ) : (
         <>
-          {loading && <p className="text-sm text-slate-500">Cargando…</p>}
+          {loading && (
+            <AdminLoader mensaje="Cargando configuración de ventanillas..." />
+          )}
 
           {data && !loading && (
             <>
-              <section>
-                <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-500">
-                  Letras / servicios (catálogo global)
-                </h3>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {data.letras_catalogo.map((letra) => (
-                    <motion.div
-                      key={letra.id}
-                      draggable
-                      layout
-                      onDragStart={() => setDragLetra(letra)}
-                      onDragEnd={() => setDragLetra(null)}
-                      className="flex cursor-grab items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-sm active:cursor-grabbing"
-                    >
-                      <GripVertical className="h-4 w-4 text-slate-400" aria-hidden />
-                      <span className="rounded-md bg-rose-50 px-2 py-0.5 text-sm font-black text-[#E11D48]">
-                        {letra.letra}
-                      </span>
-                      <span className="max-w-[10rem] truncate text-sm text-slate-700">{letra.nombre_eps}</span>
-                    </motion.div>
-                  ))}
-                  {data.letras_catalogo.length === 0 && (
-                    <p className="text-sm text-slate-500">No hay letras activas en el catálogo global.</p>
-                  )}
-                </div>
-              </section>
+              <LetrasCatalogoAsignacionSection
+                letras={data.letras_catalogo}
+                resetKey={`${sedeId}-${salaId}`}
+                onDragStart={setDragLetra}
+                onDragEnd={() => setDragLetra(null)}
+              />
 
               <section className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
                 {data.ventanillas.map((v) => (
@@ -321,6 +324,13 @@ export function VentanillaLetraAsignacionPanel({
                     onQuitar={(letra) => void quitarLetra(v.id, letra)}
                     onTodas={() => void asignarTodas(v.id)}
                     onLimpiar={() => void limpiarVentanilla(v.id)}
+                    expanded={Boolean(expandedVentanillas[v.id])}
+                    onToggleExpanded={() =>
+                      setExpandedVentanillas((prev) => ({
+                        ...prev,
+                        [v.id]: !prev[v.id],
+                      }))
+                    }
                   />
                 ))}
               </section>
@@ -343,6 +353,8 @@ function VentanillaDropCard({
   onQuitar,
   onTodas,
   onLimpiar,
+  expanded,
+  onToggleExpanded,
 }: {
   ventanilla: DigiturnoVentanillaAsignacion;
   highlighted?: boolean;
@@ -354,8 +366,15 @@ function VentanillaDropCard({
   onQuitar: (letra: DigiturnoLetraMini) => void;
   onTodas: () => void;
   onLimpiar: () => void;
+  expanded: boolean;
+  onToggleExpanded: () => void;
 }) {
-  const count = ventanilla.letras_asignadas.length;
+  const letrasAsignadas = ventanilla.letras_asignadas;
+  const count = letrasAsignadas.length;
+  const letrasVisibles = expanded
+    ? letrasAsignadas
+    : letrasAsignadas.slice(0, LIMITE_VISIBLE_LETRAS);
+  const ocultasCount = Math.max(0, count - LIMITE_VISIBLE_LETRAS);
   return (
     <motion.div
       ref={cardRef}
@@ -410,7 +429,7 @@ function VentanillaDropCard({
             Arrastra aquí las letras que atiende esta ventanilla
           </div>
         )}
-        {ventanilla.letras_asignadas.map((letra) => (
+        {letrasVisibles.map((letra) => (
           <div
             key={letra.id}
             className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3 py-1.5"
@@ -429,6 +448,25 @@ function VentanillaDropCard({
             </button>
           </div>
         ))}
+        {count > LIMITE_VISIBLE_LETRAS && (
+          <button
+            type="button"
+            onClick={onToggleExpanded}
+            className="mt-2 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-3 py-2 text-xs font-semibold text-slate-600 transition-colors hover:border-rose-300 hover:bg-rose-50/60 hover:text-rose-700"
+          >
+            {expanded ? (
+              <>
+                <ChevronUp className="h-4 w-4 shrink-0" aria-hidden />
+                Mostrar menos (ver solo 5)
+              </>
+            ) : (
+              <>
+                <ChevronDown className="h-4 w-4 shrink-0" aria-hidden />
+                Ver +{ocultasCount} más
+              </>
+            )}
+          </button>
+        )}
       </div>
     </motion.div>
   );

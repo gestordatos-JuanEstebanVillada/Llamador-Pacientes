@@ -11,8 +11,10 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { Building2, CalendarDays, Monitor, PhoneCall, Stethoscope } from "lucide-react";
+import { CalendarDays, Monitor, PhoneCall, Stethoscope } from "lucide-react";
 
+import { CustomSelect } from "../ui/CustomSelect";
+import { AdminLoader } from "./AdminLoader";
 import { DoctorSearchSelect } from "./DoctorSearchSelect";
 import { ProduccionMedicosPanel } from "./ProduccionMedicosPanel";
 import { SectionVisibilitySwitch } from "./SectionVisibilitySwitch";
@@ -57,10 +59,6 @@ const DOCTOR_PAGE_SIZE = 15;
 const selectClass =
   "mt-1 w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-slate-800 focus:border-rose-500 focus:ring-2 focus:ring-rose-500/30 outline-none";
 
-function SkeletonBlock({ className = "" }: { className?: string }) {
-  return <div className={`animate-pulse rounded-xl bg-gray-200/80 ${className}`} />;
-}
-
 function ChartFiltersBar({
   filters,
   onChange,
@@ -89,44 +87,41 @@ function ChartFiltersBar({
         </label>
         <label className="text-xs font-medium text-slate-800">
           Sede
-          <select
-            className={selectClass}
+          <CustomSelect
+            className="mt-1"
             value={filters.sedeId}
-            onChange={(e) => {
-              const sedeId = e.target.value ? Number(e.target.value) : "";
+            placeholder="Todas"
+            options={[
+              { value: "", label: "Todas" },
+              ...sedes.filter((s) => s.activo).map((s) => ({ value: s.id, label: s.nombre })),
+            ]}
+            onChange={(v) => {
+              const sedeId = v === "" ? "" : Number(v);
               onChange({ ...filters, sedeId, salaId: "" });
             }}
-          >
-            <option value="">Todas</option>
-            {sedes.filter((s) => s.activo).map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.nombre}
-              </option>
-            ))}
-          </select>
+          />
         </label>
         <label className="text-xs font-medium text-slate-800">
           Sala / Piso
-          <select
-            className={`${selectClass} disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400`}
+          <CustomSelect
+            className="mt-1"
             value={filters.salaId}
             disabled={filters.sedeId === ""}
-            onChange={(e) =>
+            placeholder={filters.sedeId === "" ? "Seleccione una sede" : "Todas en esta sede"}
+            options={[
+              {
+                value: "",
+                label: filters.sedeId === "" ? "Seleccione una sede" : "Todas en esta sede",
+              },
+              ...salasForSede.map((s) => ({ value: s.id, label: s.nombre })),
+            ]}
+            onChange={(v) =>
               onChange({
                 ...filters,
-                salaId: e.target.value ? Number(e.target.value) : "",
+                salaId: v === "" ? "" : Number(v),
               })
             }
-          >
-            <option value="">
-              {filters.sedeId === "" ? "Seleccione una sede" : "Todas en esta sede"}
-            </option>
-            {salasForSede.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.nombre}
-              </option>
-            ))}
-          </select>
+          />
         </label>
       </div>
     </div>
@@ -296,20 +291,7 @@ export function AdminDashboard({
   const barData = topMedicos;
 
   if (kpiLoading && !summary) {
-    return (
-      <div className="space-y-8">
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {[1, 2, 3, 4].map((i) => (
-            <SkeletonBlock key={i} className="h-28" />
-          ))}
-        </div>
-        <div className="grid gap-4 lg:grid-cols-2">
-          <SkeletonBlock className="h-80" />
-          <SkeletonBlock className="h-80" />
-        </div>
-        <SkeletonBlock className="h-64" />
-      </div>
-    );
+    return <AdminLoader mensaje="Cargando resumen del dashboard..." />;
   }
 
   if (kpiError || !summary) {
@@ -375,8 +357,8 @@ export function AdminDashboard({
             <p className="mb-2 text-xs text-red-600">{flujoError}</p>
           )}
           {flujoLoading && (
-            <div className="absolute inset-0 z-10 flex items-center justify-center rounded-xl bg-white/60 text-sm text-gray-500">
-              Actualizando…
+            <div className="absolute inset-0 z-10 flex items-center justify-center rounded-xl bg-white/70">
+              <AdminLoader variant="compact" mensaje="Actualizando flujo de llamadas..." subtitulo="" />
             </div>
           )}
           <div className="h-72 w-full">
@@ -418,8 +400,8 @@ export function AdminDashboard({
           {topError && <p className="mb-2 text-xs text-red-600">{topError}</p>}
           <div className="h-72 w-full relative">
             {topLoading && (
-              <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/60 text-sm text-gray-500">
-                Actualizando…
+              <div className="absolute inset-0 z-10 flex items-center justify-center bg-white/70">
+                <AdminLoader variant="compact" mensaje="Actualizando ranking médicos..." subtitulo="" />
               </div>
             )}
             {barData.length === 0 ? (
@@ -510,11 +492,7 @@ export function AdminDashboard({
                 )}
 
                 {selectedMedicoId !== "" && doctorLoading && (
-                  <div className="space-y-3">
-                    {[1, 2, 3].map((i) => (
-                      <SkeletonBlock key={i} className="h-12" />
-                    ))}
-                  </div>
+                  <AdminLoader variant="section" mensaje="Cargando detalle del médico..." subtitulo="" />
                 )}
 
                 {selectedMedicoId !== "" && !doctorLoading && doctorDetail && (

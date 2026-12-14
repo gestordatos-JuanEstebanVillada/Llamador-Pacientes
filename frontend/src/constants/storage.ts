@@ -93,6 +93,7 @@ export interface StoredAuthSession {
   username: string;
   rol: string;
   medicoId: number | null;
+  medicoNombre?: string | null;
 }
 
 /** Sesión persistida (sessionStorage); útil si React aún no propagó el contexto tras login. */
@@ -142,35 +143,61 @@ export interface FacturacionStoredConfig extends OperacionStoredConfig {
   username: string;
 }
 
-export interface RecepcionStoredConfig extends OperacionStoredConfig {
+export interface RecepcionStoredConfig {
+  sedeId: number;
+  sedeNombre: string;
   configured: boolean;
+  username: string;
+  /** Legado: antes se guardaba sala/puesto fijos en recepción. */
+  salaId?: number;
+  salaNombre?: string;
+  recepcionPuestoId?: number;
+  recepcionPuestoNombre?: string;
 }
 
+const RECEPCION_ACTIVE_KEY = "llamador_recepcion_active";
+
 export function saveRecepcionConfig(config: RecepcionStoredConfig, userKey: string): void {
-  localStorage.setItem(recepcionPuestoStorageKey(userKey), JSON.stringify(config));
+  const payload: RecepcionStoredConfig = { ...config, username: userKey };
+  sessionStorage.setItem(RECEPCION_ACTIVE_KEY, JSON.stringify(payload));
+  localStorage.removeItem(recepcionPuestoStorageKey(userKey));
   localStorage.removeItem(RECEPCION_CONFIG_KEY);
 }
 
 export function loadRecepcionConfig(userKey: string): RecepcionStoredConfig | null {
   try {
-    const raw = localStorage.getItem(recepcionPuestoStorageKey(userKey));
+    const raw = sessionStorage.getItem(RECEPCION_ACTIVE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as RecepcionStoredConfig;
-      return parsed.configured ? parsed : null;
+      if (!parsed.configured || parsed.username !== userKey) return null;
+      if (!parsed.sedeId) return null;
+      return parsed;
     }
-    const legacy = localStorage.getItem(RECEPCION_CONFIG_KEY);
-    if (!legacy) return null;
-    const parsed = JSON.parse(legacy) as OperacionStoredConfig;
-    if (!parsed.sedeId || !parsed.salaId) return null;
-    return { ...parsed, configured: true };
+    if (userKey) {
+      localStorage.removeItem(recepcionPuestoStorageKey(userKey));
+    }
+    localStorage.removeItem(RECEPCION_CONFIG_KEY);
+    return null;
   } catch {
     return null;
   }
 }
 
 export function clearRecepcionConfig(userKey: string): void {
-  localStorage.removeItem(recepcionPuestoStorageKey(userKey));
+  sessionStorage.removeItem(RECEPCION_ACTIVE_KEY);
+  if (userKey) {
+    localStorage.removeItem(recepcionPuestoStorageKey(userKey));
+  }
   localStorage.removeItem(RECEPCION_CONFIG_KEY);
+}
+
+export function clearRecepcionSessionStorage(userKey?: string | null): void {
+  if (userKey) {
+    clearRecepcionConfig(userKey);
+  } else {
+    sessionStorage.removeItem(RECEPCION_ACTIVE_KEY);
+    localStorage.removeItem(RECEPCION_CONFIG_KEY);
+  }
 }
 
 export function saveFacturacionConfig(config: FacturacionStoredConfig): void {
@@ -191,6 +218,27 @@ export function loadFacturacionConfig(): FacturacionStoredConfig | null {
 
 export function clearFacturacionConfig(): void {
   sessionStorage.removeItem(FACTURACION_CONFIG_KEY);
+}
+
+export const FACTURACION_TURNO_SESSION_PREFIX = "llamador_facturacion_turno_";
+
+export function clearFacturacionDraft(): void {
+  sessionStorage.removeItem(`${FACTURACION_CONFIG_KEY}_draft`);
+}
+
+/** Claves legadas en localStorage (ya no se escriben; se borran al login/logout). */
+export function purgeLegacyFacturacionLocalStorage(): void {
+  localStorage.removeItem(FACTURACION_CONFIG_KEY);
+  localStorage.removeItem(`${FACTURACION_CONFIG_KEY}_draft`);
+}
+
+export function clearFacturacionSessionStorage(username?: string | null): void {
+  clearFacturacionConfig();
+  clearFacturacionDraft();
+  purgeLegacyFacturacionLocalStorage();
+  if (username) {
+    sessionStorage.removeItem(`${FACTURACION_TURNO_SESSION_PREFIX}${username}`);
+  }
 }
 
 /** Borrador de sede/sala para reconfigurar ventanilla sin perder ubicación. */

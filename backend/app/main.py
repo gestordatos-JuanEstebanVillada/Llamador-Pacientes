@@ -11,6 +11,7 @@ from app.routers import (
     calls,
     dashboard,
     digiturno,
+    digiturno_trazabilidad_admin,
     locations,
     medicos,
     pantallas,
@@ -63,6 +64,7 @@ app.include_router(pantallas.router)
 app.include_router(admin.router)
 app.include_router(dashboard.router)
 app.include_router(digiturno.router)
+app.include_router(digiturno_trazabilidad_admin.router)
 app.include_router(websocket_routes.router)
 
 

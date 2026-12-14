@@ -128,6 +128,23 @@ class TurnoLlamarBody(BaseModel):
     ventanilla_id: int
 
 
+class FacturacionEstadoConexionBody(BaseModel):
+    ventanilla_id: int
+    sede_id: int
+    sala_id: int
+    desconectado: bool
+    motivo: str | None = None
+
+
+class FacturacionEstadoConexionOut(BaseModel):
+    desconectado: bool
+    motivo: str | None = None
+    hora_inicio: datetime | None = None
+    ventanilla_id: int | None = None
+    sede_id: int | None = None
+    sala_id: int | None = None
+
+
 class LiberarAtrapadosOut(BaseModel):
     liberados: int
     fichas: list[str]
@@ -150,6 +167,48 @@ class VentanillaAsignacionOut(BaseModel):
 class AsignacionVentanillasOut(BaseModel):
     letras_catalogo: list[LetraAsignadaMiniOut] = []
     ventanillas: list[VentanillaAsignacionOut] = []
+
+
+class RecepcionPuestoBase(BaseModel):
+    sala_id: int
+    nombre: str = Field(..., min_length=1, max_length=50)
+    activo: ActiveBool = True
+
+
+class RecepcionPuestoUpdate(BaseModel):
+    sala_id: int | None = None
+    nombre: str | None = Field(None, min_length=1, max_length=50)
+    activo: ActiveBool | None = None
+
+
+class RecepcionPuestoOut(BaseModel):
+    id: int
+    sala_id: int
+    nombre: str
+    activo: bool
+    descripcion: str | None = None
+    fecha_creacion: datetime | None = None
+    letras_asignadas: list[LetraAsignadaMiniOut] = []
+    usuario_actual_username: str | None = None
+    ocupada: bool = False
+
+
+class AsignacionRecepcionesOut(BaseModel):
+    letras_catalogo: list[LetraAsignadaMiniOut] = []
+    recepciones: list[VentanillaAsignacionOut] = []
+
+
+class RecepcionOperativaOut(BaseModel):
+    sede_id: int
+    sala_id: int
+    puestos: list[RecepcionPuestoOut] = []
+
+
+class RecepcionLetrasDisponiblesOut(BaseModel):
+    sede_id: int
+    sala_id: int
+    letras: list[LetraAsignadaMiniOut] = []
+    sin_asignacion: bool = False
 
 
 class VentanillaResumenAsignacionOut(BaseModel):
@@ -216,6 +275,7 @@ class TurnoOut(BaseModel):
     ventanilla_numero: str | None = None
     minutos_espera: float | None = None
     observaciones: str | None = None
+    sala_nombre: str = ""
 
     model_config = {"from_attributes": True}
 
@@ -231,6 +291,9 @@ class CitaCncitOut(BaseModel):
     estado: str | None = None
     medico: str | None = None
     especialidad: str | None = None
+    medico_nombre: str | None = None
+    especialidad_nombre: str | None = None
+    citres: str | None = None
     fecha: str = ""
     servicio: str | None = None
 
@@ -242,6 +305,7 @@ class PacienteConsultaOut(BaseModel):
     paciente_nombre: str | None = None
     nombre_completo: str | None = None
     sexo: str | None = None
+    eps: str | None = None
     citas: list[CitaCncitOut] = []
     tiene_cita_hoy: bool = False
     detalle_cita: dict | None = None

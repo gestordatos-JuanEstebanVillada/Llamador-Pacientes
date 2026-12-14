@@ -1,16 +1,26 @@
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { FormEvent, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Navigate, Route, Routes, useNavigate } from "react-router-dom";
+
+import { CustomSelect } from "../../ui/CustomSelect";
+import { TrazabilidadDigiturnoLayout } from "./TrazabilidadDigiturnoLayout";
+import { ProduccionFacturacionView } from "./ProduccionFacturacionView";
+import { TrazabilidadPacientesView } from "./TrazabilidadPacientesView";
+import { TrazabilidadResumenView } from "./TrazabilidadResumenView";
 import { Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import toast from "react-hot-toast";
 
 import { ApiHttpError } from "../../../lib/api";
 
+import { AdminLoader } from "../AdminLoader";
 import { Modal } from "../Modal";
 import { ToggleSwitch } from "../ToggleSwitch";
 import { ResumenGestionVentanillas } from "./ResumenGestionVentanillas";
+import { salaKeyFor } from "./salaListaColapsable";
 import { VentanillaLetraAsignacionPanel } from "./VentanillaLetraAsignacionPanel";
+import { RecepcionLetraAsignacionPanel } from "./RecepcionLetraAsignacionPanel";
 import { api } from "../../../lib/api";
-import { todayIsoBogota } from "../../../lib/dateBogota";
+import { formatHoraAmPm, todayIsoBogota } from "../../../lib/dateBogota";
+import { buildVisiblePages } from "../../../lib/pagination";
 import type {
   DigiturnoEstadisticas,
   DigiturnoLetra,
@@ -53,37 +63,131 @@ function KpiCard({ label, value }: { label: string; value: string | number }) {
   );
 }
 
+const ITEMS_POR_TARJETA = 5;
+
+function PaginacionTarjeta({
+  totalItems,
+  pageSize,
+  currentPage,
+  onPageChange,
+}: {
+  totalItems: number;
+  pageSize: number;
+  currentPage: number;
+  onPageChange: (page: number) => void;
+}) {
+  if (totalItems === 0) return null;
+
+  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const start = (safePage - 1) * pageSize;
+  const end = Math.min(start + pageSize, totalItems);
+
+  return (
+    <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 px-4 pb-3 pt-2.5 text-xs text-slate-500">
+      <p className="min-w-0 shrink truncate">
+        Mostrando {start + 1}–{end} de {totalItems}
+      </p>
+      <nav className="flex shrink-0 items-center gap-1" aria-label="Paginación de tarjeta">
+        <button
+          type="button"
+          disabled={safePage <= 1}
+          onClick={() => onPageChange(Math.max(1, safePage - 1))}
+          className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+        >
+          Anterior
+        </button>
+        <span className="min-w-[2.75rem] px-1 text-center text-xs font-semibold tabular-nums text-slate-700">
+          {safePage} / {totalPages}
+        </span>
+        <button
+          type="button"
+          disabled={safePage >= totalPages}
+          onClick={() => onPageChange(Math.min(totalPages, safePage + 1))}
+          className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+        >
+          Siguiente
+        </button>
+      </nav>
+    </div>
+  );
+}
+
+function HoraAmPmCell({ horaRaw }: { horaRaw: number | string }) {
+  const formatted = formatHoraAmPm(horaRaw);
+  const isPm = formatted.endsWith("PM");
+  const timePart = formatted.replace(/ (AM|PM)$/, "");
+  return (
+    <span className="inline-flex items-center gap-1.5 text-xs sm:text-sm">
+      <span className="font-semibold tabular-nums text-slate-800">{timePart}</span>
+      <span
+        className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+          isPm
+            ? "border-indigo-200 bg-indigo-50 text-indigo-700"
+            : "border-amber-200 bg-amber-50 text-amber-700"
+        }`}
+      >
+        {isPm ? "PM" : "AM"}
+      </span>
+    </span>
+  );
+}
+
 function SimpleTable({
   headers,
   rows,
+  pagination,
+  columnClassNames,
+  headerClassNames,
 }: {
   headers: string[];
-  rows: (string | number)[][];
+  rows: (string | number | ReactNode)[][];
+  pagination?: {
+    currentPage: number;
+    onPageChange: (page: number) => void;
+    pageSize?: number;
+  };
+  columnClassNames?: string[];
+  headerClassNames?: string[];
 }) {
+  const pageSize = pagination?.pageSize ?? ITEMS_POR_TARJETA;
+  const totalItems = rows.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+  const safePage = pagination ? Math.min(pagination.currentPage, totalPages) : 1;
+  const start = pagination ? (safePage - 1) * pageSize : 0;
+  const rowsVisible = pagination ? rows.slice(start, start + pageSize) : rows;
+
   return (
-    <div className="overflow-x-auto rounded-2xl border border-gray-200 bg-white shadow-sm">
+    <div className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
+      <div className="overflow-x-auto">
       <table className="min-w-full text-sm">
         <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
           <tr>
-            {headers.map((h) => (
-              <th key={h} className="px-4 py-3 font-semibold">
+            {headers.map((h, hi) => (
+              <th
+                key={h}
+                className={`px-4 py-3 font-semibold ${headerClassNames?.[hi] ?? ""}`.trim()}
+              >
                 {h}
               </th>
             ))}
           </tr>
         </thead>
         <tbody className="divide-y divide-gray-100">
-          {rows.length === 0 ? (
+          {totalItems === 0 ? (
             <tr>
               <td colSpan={headers.length} className="px-4 py-6 text-center text-slate-500">
                 Sin datos
               </td>
             </tr>
           ) : (
-            rows.map((row, idx) => (
-              <tr key={idx} className="text-slate-700">
+            rowsVisible.map((row, idx) => (
+              <tr key={`${start}-${idx}`} className="text-slate-700">
                 {row.map((cell, cidx) => (
-                  <td key={cidx} className="px-4 py-3">
+                  <td
+                    key={cidx}
+                    className={`px-4 py-3 ${columnClassNames?.[cidx] ?? ""}`.trim()}
+                  >
                     {cell}
                   </td>
                 ))}
@@ -92,6 +196,15 @@ function SimpleTable({
           )}
         </tbody>
       </table>
+      </div>
+      {pagination ? (
+        <PaginacionTarjeta
+          totalItems={totalItems}
+          pageSize={pageSize}
+          currentPage={pagination.currentPage}
+          onPageChange={pagination.onPageChange}
+        />
+      ) : null}
     </div>
   );
 }
@@ -100,15 +213,41 @@ export function DigiturnoAdminRoutes({
   token,
   sedes,
   salas,
+  isAdmin,
 }: {
   token: string;
   sedes: Sede[];
   salas: Sala[];
+  isAdmin: boolean;
 }) {
   return (
     <Routes>
       <Route path="/" element={<Navigate to="estadisticas" replace />} />
       <Route path="estadisticas" element={<EstadisticasPanel token={token} sedes={sedes} salas={salas} />} />
+      <Route
+        path="trazabilidad"
+        element={
+          isAdmin ? (
+            <TrazabilidadDigiturnoLayout token={token} sedes={sedes} />
+          ) : (
+            <Navigate to="/admin/digiturno/estadisticas" replace />
+          )
+        }
+      >
+        <Route index element={<Navigate to="resumen" replace />} />
+        <Route path="resumen" element={<TrazabilidadResumenView />} />
+        <Route path="pacientes" element={<TrazabilidadPacientesView />} />
+      </Route>
+      <Route
+        path="produccion-facturacion"
+        element={
+          isAdmin ? (
+            <ProduccionFacturacionView token={token} sedes={sedes} salas={salas} />
+          ) : (
+            <Navigate to="/admin/digiturno/estadisticas" replace />
+          )
+        }
+      />
       <Route path="prioridades" element={<PrioridadesPanel token={token} />} />
       <Route path="letras" element={<LetrasPanel token={token} />} />
       <Route
@@ -118,6 +257,14 @@ export function DigiturnoAdminRoutes({
       <Route
         path="ventanillas/asignacion"
         element={<VentanillaLetraAsignacionPanel token={token} sedes={sedes} salas={salas} />}
+      />
+      <Route
+        path="recepcion"
+        element={<Navigate to="/admin/digiturno/recepcion/asignacion" replace />}
+      />
+      <Route
+        path="recepcion/asignacion"
+        element={<RecepcionLetraAsignacionPanel token={token} sedes={sedes} salas={salas} />}
       />
     </Routes>
   );
@@ -132,6 +279,17 @@ function EstadisticasPanel({ token, sedes, salas }: { token: string; sedes: Sede
   const [letras, setLetras] = useState<DigiturnoLetra[]>([]);
   const [data, setData] = useState<DigiturnoEstadisticas | null>(null);
   const [loading, setLoading] = useState(false);
+  const [paginaEps, setPaginaEps] = useState(1);
+  const [paginaPrioridad, setPaginaPrioridad] = useState(1);
+  const [paginaVentanilla, setPaginaVentanilla] = useState(1);
+  const [paginaHora, setPaginaHora] = useState(1);
+
+  const resetPaginasTarjetas = useCallback(() => {
+    setPaginaEps(1);
+    setPaginaPrioridad(1);
+    setPaginaVentanilla(1);
+    setPaginaHora(1);
+  }, []);
 
   const salasFiltradas = useMemo(
     () => (sedeId === "" ? salas : salas.filter((s) => s.sede_id === sedeId)),
@@ -164,6 +322,22 @@ function EstadisticasPanel({ token, sedes, salas }: { token: string; sedes: Sede
     void cargar();
   }, [cargar]);
 
+  useEffect(() => {
+    resetPaginasTarjetas();
+  }, [fechaInicio, fechaFin, sedeId, salaId, letraId, resetPaginasTarjetas]);
+
+  useEffect(() => {
+    if (!data) return;
+    const clamp = (len: number, setPage: (fn: (p: number) => number) => void) => {
+      const totalPages = Math.max(1, Math.ceil(len / ITEMS_POR_TARJETA));
+      setPage((p) => Math.min(p, totalPages));
+    };
+    clamp(data.por_letra.length, setPaginaEps);
+    clamp(data.por_prioridad.length, setPaginaPrioridad);
+    clamp(data.por_ventanilla.length, setPaginaVentanilla);
+    clamp(data.por_hora.length, setPaginaHora);
+  }, [data]);
+
   const fmtMin = (v: number | null | undefined) =>
     v == null ? "—" : `${v.toFixed(1)} min`;
 
@@ -185,47 +359,64 @@ function EstadisticasPanel({ token, sedes, salas }: { token: string; sedes: Sede
         </label>
         <label className="text-sm text-slate-600">
           Sede
-          <select className={inputClass()} value={sedeId} onChange={(e) => setSedeId(e.target.value ? Number(e.target.value) : "")}>
-            <option value="">Todas</option>
-            {sedes.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.nombre}
-              </option>
-            ))}
-          </select>
+          <CustomSelect
+            className="mt-1"
+            value={sedeId}
+            placeholder="Todas"
+            options={[
+              { value: "", label: "Todas" },
+              ...sedes.map((s) => ({ value: s.id, label: s.nombre })),
+            ]}
+            onChange={(v) => setSedeId(v === "" ? "" : Number(v))}
+          />
         </label>
         <label className="text-sm text-slate-600">
           Sala / Piso
-          <select className={inputClass()} value={salaId} onChange={(e) => setSalaId(e.target.value ? Number(e.target.value) : "")}>
-            <option value="">Todas</option>
-            {salasFiltradas.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.nombre}
-              </option>
-            ))}
-          </select>
+          <CustomSelect
+            className="mt-1"
+            value={salaId}
+            placeholder="Todas"
+            options={[
+              { value: "", label: "Todas" },
+              ...salasFiltradas.map((s) => ({ value: s.id, label: s.nombre })),
+            ]}
+            onChange={(v) => setSalaId(v === "" ? "" : Number(v))}
+          />
         </label>
         <label className="text-sm text-slate-600">
           EPS / Letra
-          <select className={inputClass()} value={letraId} onChange={(e) => setLetraId(e.target.value ? Number(e.target.value) : "")}>
-            <option value="">Todas</option>
-            {letras.map((l) => (
-              <option key={l.id} value={l.id}>
-                {l.letra} — {l.nombre_eps}
-              </option>
-            ))}
-          </select>
+          <CustomSelect
+            className="mt-1"
+            value={letraId}
+            placeholder="Todas"
+            searchable
+            options={[
+              { value: "", label: "Todas" },
+              ...letras.map((l) => ({
+                value: l.id,
+                label: `${l.letra} — ${l.nombre_eps}`,
+              })),
+            ]}
+            onChange={(v) => setLetraId(v === "" ? "" : Number(v))}
+          />
         </label>
       </div>
 
       <button
         type="button"
-        onClick={() => void cargar()}
+        onClick={() => {
+          resetPaginasTarjetas();
+          void cargar();
+        }}
         disabled={loading}
         className="rounded-xl bg-rose-600 px-4 py-2 text-sm font-medium text-white hover:bg-rose-700 disabled:opacity-60"
       >
-        {loading ? "Cargando…" : "Actualizar"}
+        Actualizar
       </button>
+
+      {loading && !data && (
+        <AdminLoader mensaje="Cargando estadísticas y tiempos..." />
+      )}
 
       {data && (
         <>
@@ -246,18 +437,39 @@ function EstadisticasPanel({ token, sedes, salas }: { token: string; sedes: Sede
             <SimpleTable
               headers={["EPS / Letra", "Servicio", "Total"]}
               rows={data.por_letra.map((r) => [r.etiqueta ?? "", r.detalle ?? "", r.total ?? 0])}
+              pagination={{ currentPage: paginaEps, onPageChange: setPaginaEps }}
             />
             <SimpleTable
               headers={["Prioridad", "Total"]}
               rows={data.por_prioridad.map((r) => [r.etiqueta ?? "", r.total ?? 0])}
+              pagination={{ currentPage: paginaPrioridad, onPageChange: setPaginaPrioridad }}
             />
             <SimpleTable
-              headers={["Ventanilla", "Total"]}
-              rows={data.por_ventanilla.map((r) => [r.etiqueta ?? "", r.total ?? 0])}
+              headers={["VENTANILLA", "SEDE", "SALA / PISO", "TOTAL"]}
+              headerClassNames={["", "", "", "text-right"]}
+              columnClassNames={[
+                "text-xs font-semibold text-slate-800 sm:text-sm",
+                "text-xs text-slate-600 sm:text-sm",
+                "text-xs text-slate-600 sm:text-sm",
+                "text-right text-xs font-semibold tabular-nums text-slate-900 sm:text-sm",
+              ]}
+              rows={data.por_ventanilla.map((r) => [
+                r.ventanilla ?? r.etiqueta ?? "—",
+                r.sede ?? "—",
+                r.sala ?? "—",
+                r.total ?? 0,
+              ])}
+              pagination={{ currentPage: paginaVentanilla, onPageChange: setPaginaVentanilla }}
             />
             <SimpleTable
-              headers={["Hora del día", "Fichas"]}
-              rows={data.por_hora.map((r) => [r.etiqueta ?? "", r.total ?? 0])}
+              headers={["HORA DEL DÍA", "FICHAS"]}
+              headerClassNames={["", "text-right"]}
+              columnClassNames={["", "text-right text-xs font-semibold tabular-nums text-slate-900 sm:text-sm"]}
+              rows={data.por_hora.map((r) => [
+                <HoraAmPmCell key={String(r.hora ?? r.etiqueta)} horaRaw={r.hora ?? r.etiqueta ?? ""} />,
+                r.total ?? 0,
+              ])}
+              pagination={{ currentPage: paginaHora, onPageChange: setPaginaHora }}
             />
           </div>
         </>
@@ -266,8 +478,11 @@ function EstadisticasPanel({ token, sedes, salas }: { token: string; sedes: Sede
   );
 }
 
+const PRIORIDADES_PAGE_SIZE = 15;
+
 function PrioridadesPanel({ token }: { token: string }) {
   const [items, setItems] = useState<DigiturnoPrioridad[]>([]);
+  const [listLoading, setListLoading] = useState(true);
   const [open, setOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<DigiturnoPrioridad | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -276,6 +491,7 @@ function PrioridadesPanel({ token }: { token: string }) {
   const [nivel, setNivel] = useState(99);
   const [activo, setActivo] = useState(true);
   const [busqueda, setBusqueda] = useState("");
+  const [currentPage, setCurrentPage] = useState(1);
 
   const queryNorm = useMemo(() => normalizeSearchText(busqueda), [busqueda]);
   const itemsFiltrados = useMemo(
@@ -283,9 +499,40 @@ function PrioridadesPanel({ token }: { token: string }) {
     [items, queryNorm],
   );
 
+  const totalItems = itemsFiltrados.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / PRIORIDADES_PAGE_SIZE));
+  const pageSafe = Math.min(currentPage, totalPages);
+  const itemsPaginados = useMemo(
+    () =>
+      itemsFiltrados.slice(
+        (pageSafe - 1) * PRIORIDADES_PAGE_SIZE,
+        pageSafe * PRIORIDADES_PAGE_SIZE,
+      ),
+    [itemsFiltrados, pageSafe],
+  );
+  const visiblePages = useMemo(
+    () => buildVisiblePages(pageSafe, totalPages),
+    [pageSafe, totalPages],
+  );
+  const rangoInicio = totalItems === 0 ? 0 : (pageSafe - 1) * PRIORIDADES_PAGE_SIZE + 1;
+  const rangoFin = totalItems === 0 ? 0 : Math.min(pageSafe * PRIORIDADES_PAGE_SIZE, totalItems);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [queryNorm]);
+
+  useEffect(() => {
+    setCurrentPage((p) => Math.min(p, totalPages));
+  }, [totalPages]);
+
   const reload = useCallback(async () => {
-    const rows = await api.digiturno.listPrioridades(token, false);
-    setItems(rows);
+    setListLoading(true);
+    try {
+      const rows = await api.digiturno.listPrioridades(token, false);
+      setItems(rows);
+    } finally {
+      setListLoading(false);
+    }
   }, [token]);
 
   useEffect(() => {
@@ -348,7 +595,8 @@ function PrioridadesPanel({ token }: { token: string }) {
             aria-hidden
           />
           <input
-            type="search"
+            type="text"
+            autoComplete="off"
             value={busqueda}
             onChange={(e) => setBusqueda(e.target.value)}
             placeholder="Buscar prioridad por nombre..."
@@ -358,7 +606,7 @@ function PrioridadesPanel({ token }: { token: string }) {
             <button
               type="button"
               onClick={() => setBusqueda("")}
-              className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              className="search-clear-btn"
               aria-label="Limpiar búsqueda"
             >
               <X className="h-4 w-4" aria-hidden />
@@ -379,74 +627,132 @@ function PrioridadesPanel({ token }: { token: string }) {
           Nueva prioridad
         </button>
       </div>
-      <div className="overflow-x-auto rounded-2xl border border-gray-200 bg-white shadow-sm">
-        <table className="min-w-full text-sm">
-          <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
-            <tr>
-              <th className="px-4 py-3 font-semibold">ID</th>
-              <th className="px-4 py-3 font-semibold">Nombre</th>
-              <th className="px-4 py-3 font-semibold">Nivel</th>
-              <th className="px-4 py-3 font-semibold">Estado</th>
-              <th className="px-4 py-3 text-right font-semibold">Acciones</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-100">
-            {items.length === 0 ? (
+      <div className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
+        <div className="overflow-x-auto">
+          <table className="min-w-full text-sm">
+            <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
               <tr>
-                <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
-                  Sin datos
-                </td>
+                <th className="min-w-[12rem] px-6 py-3.5 font-semibold">Nombre</th>
+                <th className="w-24 px-6 py-3.5 font-semibold">Nivel</th>
+                <th className="w-28 px-6 py-3.5 font-semibold">Estado</th>
+                <th className="w-28 px-6 py-3.5 text-right font-semibold">Acciones</th>
               </tr>
-            ) : itemsFiltrados.length === 0 ? (
-              <tr>
-                <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
-                  No se encontraron prioridades que coincidan con &apos;{busqueda}&apos;.
-                </td>
-              </tr>
-            ) : (
-              itemsFiltrados.map((p) => (
-                <tr key={p.id} className="text-slate-700">
-                  <td className="px-4 py-3 tabular-nums">{p.id}</td>
-                  <td className="px-4 py-3 font-medium">{p.nombre}</td>
-                  <td className="px-4 py-3 tabular-nums">{p.nivel_prioridad}</td>
-                  <td className="px-4 py-3">
-                    {p.activo ? (
-                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
-                        Activo
-                      </span>
-                    ) : (
-                      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
-                        Inactivo
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="flex items-center justify-end gap-1">
-                      <button
-                        type="button"
-                        onClick={() => openEdit(p)}
-                        className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-rose-600"
-                        aria-label={`Editar prioridad ${p.nombre}`}
-                      >
-                        <Pencil className="h-4 w-4" aria-hidden />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDeleteTarget(p)}
-                        className="rounded-lg p-2 text-slate-500 hover:bg-rose-50 hover:text-rose-600"
-                        aria-label={`Eliminar prioridad ${p.nombre}`}
-                      >
-                        <Trash2 className="h-4 w-4" aria-hidden />
-                      </button>
-                    </div>
+            </thead>
+            <tbody className="divide-y divide-gray-100">
+              {listLoading ? (
+                <tr>
+                  <td colSpan={4} className="p-0">
+                    <AdminLoader
+                      variant="compact"
+                      mensaje="Cargando prioridades de atención..."
+                      subtitulo=""
+                    />
                   </td>
                 </tr>
-              ))
+              ) : items.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="px-6 py-6 text-center text-slate-500">
+                    Sin datos
+                  </td>
+                </tr>
+              ) : itemsFiltrados.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="px-6 py-6 text-center text-slate-500">
+                    No se encontraron prioridades que coincidan con &apos;{busqueda}&apos;.
+                  </td>
+                </tr>
+              ) : (
+                itemsPaginados.map((p) => (
+                  <tr key={p.id} className="text-slate-700">
+                    <td className="px-6 py-3.5 font-medium">{p.nombre}</td>
+                    <td className="px-6 py-3.5 tabular-nums">{p.nivel_prioridad}</td>
+                    <td className="px-6 py-3.5">
+                      {p.activo ? (
+                        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
+                          Activo
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
+                          Inactivo
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-6 py-3.5">
+                      <div className="flex items-center justify-end gap-1">
+                        <button
+                          type="button"
+                          onClick={() => openEdit(p)}
+                          className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-rose-600"
+                          aria-label={`Editar prioridad ${p.nombre}`}
+                        >
+                          <Pencil className="h-4 w-4" aria-hidden />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(p)}
+                          className="rounded-lg p-2 text-slate-500 hover:bg-rose-50 hover:text-rose-600"
+                          aria-label={`Eliminar prioridad ${p.nombre}`}
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+        <div className="flex flex-col items-center justify-between gap-3 rounded-b-2xl border-t border-slate-100 bg-white px-6 py-3.5 sm:flex-row">
+          <p className="text-xs text-slate-500">
+            {totalItems === 0
+              ? "0 prioridades"
+              : `Mostrando ${rangoInicio}–${rangoFin} de ${totalItems} prioridades`}
+          </p>
+          <nav className="flex flex-wrap items-center justify-end gap-1" aria-label="Paginación prioridades">
+            <button
+              type="button"
+              aria-label="Página anterior"
+              disabled={pageSafe <= 1}
+              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+              className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              Anterior
+            </button>
+            {visiblePages.map((p, idx) =>
+              p === "ellipsis" ? (
+                <span key={`e-${idx}`} className="px-2 text-slate-400">
+                  …
+                </span>
+              ) : (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => setCurrentPage(p)}
+                  className={`min-w-[2.25rem] rounded-lg px-2 py-1.5 text-sm font-semibold tabular-nums transition-colors ${
+                    p === pageSafe
+                      ? "bg-rose-600 text-white shadow-sm"
+                      : "border border-slate-200 text-slate-700 hover:bg-slate-50"
+                  }`}
+                  aria-current={p === pageSafe ? "page" : undefined}
+                >
+                  {p}
+                </button>
+              ),
             )}
-          </tbody>
-        </table>
+            <button
+              type="button"
+              aria-label="Página siguiente"
+              disabled={pageSafe >= totalPages}
+              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+              className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              Siguiente
+            </button>
+          </nav>
+        </div>
       </div>
-      <div className="flex flex-wrap gap-2">
+      <div className="mt-4 flex flex-wrap gap-2">
         {itemsFiltrados
           .filter((p) => p.activo)
           .map((p) => (
@@ -513,8 +819,11 @@ function PrioridadesPanel({ token }: { token: string }) {
   );
 }
 
+const LETRAS_PAGE_SIZE = 15;
+
 function LetrasPanel({ token }: { token: string }) {
   const [items, setItems] = useState<DigiturnoLetra[]>([]);
+  const [listLoading, setListLoading] = useState(true);
   const [open, setOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<DigiturnoLetra | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -523,6 +832,7 @@ function LetrasPanel({ token }: { token: string }) {
   const [nombreEps, setNombreEps] = useState("");
   const [activo, setActivo] = useState(true);
   const [busqueda, setBusqueda] = useState("");
+  const [currentPage, setCurrentPage] = useState(1);
 
   const queryNorm = useMemo(() => normalizeSearchText(busqueda), [busqueda]);
   const itemsFiltrados = useMemo(
@@ -530,9 +840,40 @@ function LetrasPanel({ token }: { token: string }) {
     [items, queryNorm],
   );
 
+  const totalItems = itemsFiltrados.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / LETRAS_PAGE_SIZE));
+  const pageSafe = Math.min(currentPage, totalPages);
+  const itemsPaginados = useMemo(
+    () =>
+      itemsFiltrados.slice(
+        (pageSafe - 1) * LETRAS_PAGE_SIZE,
+        pageSafe * LETRAS_PAGE_SIZE,
+      ),
+    [itemsFiltrados, pageSafe],
+  );
+  const visiblePages = useMemo(
+    () => buildVisiblePages(pageSafe, totalPages),
+    [pageSafe, totalPages],
+  );
+  const rangoInicio = totalItems === 0 ? 0 : (pageSafe - 1) * LETRAS_PAGE_SIZE + 1;
+  const rangoFin = totalItems === 0 ? 0 : Math.min(pageSafe * LETRAS_PAGE_SIZE, totalItems);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [queryNorm]);
+
+  useEffect(() => {
+    setCurrentPage((p) => Math.min(p, totalPages));
+  }, [totalPages]);
+
   const reload = useCallback(async () => {
-    const rows = await api.digiturno.listLetras(token);
-    setItems(rows);
+    setListLoading(true);
+    try {
+      const rows = await api.digiturno.listLetras(token);
+      setItems(rows);
+    } finally {
+      setListLoading(false);
+    }
   }, [token]);
 
   useEffect(() => {
@@ -595,7 +936,8 @@ function LetrasPanel({ token }: { token: string }) {
             aria-hidden
           />
           <input
-            type="search"
+            type="text"
+            autoComplete="off"
             value={busqueda}
             onChange={(e) => setBusqueda(e.target.value)}
             placeholder="Buscar por letra o nombre de EPS..."
@@ -605,7 +947,7 @@ function LetrasPanel({ token }: { token: string }) {
             <button
               type="button"
               onClick={() => setBusqueda("")}
-              className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              className="search-clear-btn"
               aria-label="Limpiar búsqueda"
             >
               <X className="h-4 w-4" aria-hidden />
@@ -626,37 +968,46 @@ function LetrasPanel({ token }: { token: string }) {
           Nueva letra
         </button>
       </div>
-      <div className="overflow-x-auto rounded-2xl border border-gray-200 bg-white shadow-sm">
+      <div className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
+        <div className="overflow-x-auto">
         <table className="min-w-full text-sm">
           <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
             <tr>
-              <th className="px-4 py-3 font-semibold">ID</th>
-              <th className="px-4 py-3 font-semibold">Letra</th>
-              <th className="px-4 py-3 font-semibold">EPS</th>
-              <th className="px-4 py-3 font-semibold">Estado</th>
-              <th className="px-4 py-3 text-right font-semibold">Acciones</th>
+              <th className="w-24 px-6 py-3.5 font-semibold">Letra</th>
+              <th className="min-w-[12rem] px-6 py-3.5 font-semibold">EPS</th>
+              <th className="w-28 px-6 py-3.5 font-semibold">Estado</th>
+              <th className="w-28 px-6 py-3.5 text-right font-semibold">Acciones</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
-            {items.length === 0 ? (
+            {listLoading ? (
               <tr>
-                <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
+                <td colSpan={4} className="p-0">
+                  <AdminLoader
+                    variant="compact"
+                    mensaje="Cargando catálogo de letras y EPS..."
+                    subtitulo=""
+                  />
+                </td>
+              </tr>
+            ) : items.length === 0 ? (
+              <tr>
+                <td colSpan={4} className="px-6 py-6 text-center text-slate-500">
                   Sin datos
                 </td>
               </tr>
             ) : itemsFiltrados.length === 0 ? (
               <tr>
-                <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
+                <td colSpan={4} className="px-6 py-6 text-center text-slate-500">
                   No se encontraron letras o EPS que coincidan con &apos;{busqueda}&apos;.
                 </td>
               </tr>
             ) : (
-              itemsFiltrados.map((l) => (
+              itemsPaginados.map((l) => (
                 <tr key={l.id} className="text-slate-700">
-                  <td className="px-4 py-3 tabular-nums">{l.id}</td>
-                  <td className="px-4 py-3 font-bold text-rose-600">{l.letra}</td>
-                  <td className="px-4 py-3">{l.nombre_eps}</td>
-                  <td className="px-4 py-3">
+                  <td className="px-6 py-3.5 font-bold text-rose-600">{l.letra}</td>
+                  <td className="px-6 py-3.5 text-left">{l.nombre_eps}</td>
+                  <td className="px-6 py-3.5">
                     {l.activo ? (
                       <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
                         Activo
@@ -667,7 +1018,7 @@ function LetrasPanel({ token }: { token: string }) {
                       </span>
                     )}
                   </td>
-                  <td className="px-4 py-3">
+                  <td className="px-6 py-3.5">
                     <div className="flex items-center justify-end gap-1">
                       <button
                         type="button"
@@ -692,6 +1043,58 @@ function LetrasPanel({ token }: { token: string }) {
             )}
           </tbody>
         </table>
+        </div>
+        {items.length > 0 && (
+          <div className="flex flex-col items-center justify-between gap-3 rounded-b-2xl border-t border-slate-100 bg-white px-6 py-3.5 sm:flex-row">
+            <p className="text-xs text-slate-500">
+              {totalItems === 0
+                ? "0 letras"
+                : `Mostrando ${rangoInicio}–${rangoFin} de ${totalItems} letras`}
+            </p>
+            <nav className="flex flex-wrap items-center justify-end gap-1" aria-label="Paginación letras">
+              <button
+                type="button"
+                aria-label="Página anterior"
+                disabled={pageSafe <= 1 || totalItems === 0}
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Anterior
+              </button>
+              {visiblePages.map((p, idx) =>
+                p === "ellipsis" ? (
+                  <span key={`e-${idx}`} className="px-2 text-slate-400">
+                    …
+                  </span>
+                ) : (
+                  <button
+                    key={p}
+                    type="button"
+                    disabled={totalItems === 0}
+                    onClick={() => setCurrentPage(p)}
+                    className={`min-w-[2.25rem] rounded-lg px-2 py-1.5 text-sm font-semibold tabular-nums transition-colors ${
+                      p === pageSafe
+                        ? "bg-rose-600 text-white shadow-sm"
+                        : "border border-slate-200 text-slate-700 hover:bg-slate-50"
+                    }`}
+                    aria-current={p === pageSafe ? "page" : undefined}
+                  >
+                    {p}
+                  </button>
+                ),
+              )}
+              <button
+                type="button"
+                aria-label="Página siguiente"
+                disabled={pageSafe >= totalPages || totalItems === 0}
+                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Siguiente
+              </button>
+            </nav>
+          </div>
+        )}
       </div>
       <div className="flex flex-wrap gap-2">
         {itemsFiltrados.filter((l) => l.activo).map((l) => (
@@ -774,9 +1177,11 @@ function VentanillasPanel({
   sedes: Sede[];
   salas: Sala[];
 }) {
+  const navigate = useNavigate();
   const [sedeId, setSedeId] = useState<number | "">("");
   const [salaId, setSalaId] = useState<number | "">("");
   const [items, setItems] = useState<DigiturnoVentanilla[]>([]);
+  const [listLoading, setListLoading] = useState(true);
   const [open, setOpen] = useState(false);
   const [edit, setEdit] = useState<DigiturnoVentanilla | null>(null);
   const [modalSedeId, setModalSedeId] = useState<number | "">("");
@@ -786,6 +1191,7 @@ function VentanillasPanel({
   const [activo, setActivo] = useState(true);
   const [deleteTarget, setDeleteTarget] = useState<DigiturnoVentanilla | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [expandSalaPulse, setExpandSalaPulse] = useState<{ key: string } | null>(null);
 
   const salasFiltradas = useMemo(
     () => (sedeId === "" ? salas : salas.filter((s) => s.sede_id === sedeId)),
@@ -798,11 +1204,16 @@ function VentanillasPanel({
   );
 
   const reload = useCallback(async () => {
-    const rows = await api.digiturno.listVentanillas(token, {
-      sedeId: sedeId === "" ? undefined : sedeId,
-      salaId: salaId === "" ? undefined : salaId,
-    });
-    setItems(rows);
+    setListLoading(true);
+    try {
+      const rows = await api.digiturno.listVentanillas(token, {
+        sedeId: sedeId === "" ? undefined : sedeId,
+        salaId: salaId === "" ? undefined : salaId,
+      });
+      setItems(rows);
+    } finally {
+      setListLoading(false);
+    }
   }, [token, sedeId, salaId]);
 
   useEffect(() => {
@@ -810,8 +1221,9 @@ function VentanillasPanel({
   }, [reload]);
 
   const onGestionarPiso = (nextSedeId: number, nextSalaId: number) => {
-    setSedeId(nextSedeId);
-    setSalaId(nextSalaId);
+    navigate("/admin/digiturno/ventanillas/asignacion", {
+      state: { sedeId: nextSedeId, salaId: nextSalaId },
+    });
   };
 
   const openNueva = () => {
@@ -819,10 +1231,10 @@ function VentanillasPanel({
     setNumero("");
     setDescripcion("");
     setActivo(true);
-    const preSede = sedeId !== "" ? sedeId : sedes[0]?.id ?? "";
+    const preSede: number | "" = sedeId !== "" ? sedeId : (sedes[0]?.id ?? "");
     setModalSedeId(preSede);
     const salasDeSede =
-      preSede === "" ? [] : salas.filter((s) => s.sede_id === preSede);
+      typeof preSede === "number" ? salas.filter((s) => s.sede_id === preSede) : [];
     setModalSalaId(salasDeSede[0]?.id ?? "");
     setOpen(true);
   };
@@ -871,6 +1283,11 @@ function VentanillasPanel({
           descripcion,
           activo,
         });
+        if (modalSedeId !== "") {
+          setExpandSalaPulse({
+            key: salaKeyFor(Number(modalSedeId), Number(modalSalaId)),
+          });
+        }
       }
       setOpen(false);
       toast.success("Guardado");
@@ -929,50 +1346,51 @@ function VentanillasPanel({
       <div className="grid gap-3 md:grid-cols-2">
         <label className="text-sm text-slate-600">
           Sede
-          <select
-            className={inputClass()}
+          <CustomSelect
+            className="mt-1"
             value={sedeId}
-            onChange={(e) => {
-              setSedeId(e.target.value ? Number(e.target.value) : "");
+            placeholder="Todas las sedes"
+            options={[
+              { value: "", label: "Todas las sedes" },
+              ...sedes.map((s) => ({ value: s.id, label: s.nombre })),
+            ]}
+            onChange={(v) => {
+              setSedeId(v === "" ? "" : Number(v));
               setSalaId("");
             }}
-          >
-            <option value="">Todas las sedes</option>
-            {sedes.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.nombre}
-              </option>
-            ))}
-          </select>
+          />
         </label>
         <label className="text-sm text-slate-600">
           Sala
-          <select
-            className={inputClass()}
+          <CustomSelect
+            className="mt-1"
             value={salaId}
-            onChange={(e) => setSalaId(e.target.value ? Number(e.target.value) : "")}
-          >
-            <option value="">Todas</option>
-            {salasFiltradas.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.nombre}
-              </option>
-            ))}
-          </select>
+            placeholder="Todas"
+            options={[
+              { value: "", label: "Todas" },
+              ...salasFiltradas.map((s) => ({ value: s.id, label: s.nombre })),
+            ]}
+            onChange={(v) => setSalaId(v === "" ? "" : Number(v))}
+          />
         </label>
       </div>
 
-      <ResumenGestionVentanillas
-        sedes={sedes}
-        salas={salas}
-        ventanillas={items}
-        sedeId={sedeId}
-        salaId={salaId}
-        onGestionarPiso={onGestionarPiso}
-        onEditVentanilla={openEditar}
-        onDeleteVentanilla={setDeleteTarget}
-        onVerTodosLosPisos={() => setSalaId("")}
-      />
+      {listLoading && items.length === 0 ? (
+        <AdminLoader mensaje="Cargando configuración de ventanillas..." />
+      ) : (
+        <ResumenGestionVentanillas
+          sedes={sedes}
+          salas={salas}
+          ventanillas={items}
+          sedeId={sedeId}
+          salaId={salaId}
+          onGestionarPiso={onGestionarPiso}
+          onEditVentanilla={openEditar}
+          onDeleteVentanilla={setDeleteTarget}
+          onVerTodosLosPisos={() => setSalaId("")}
+          expandSalaPulse={expandSalaPulse}
+        />
+      )}
 
       <Modal
         open={open}
@@ -982,33 +1400,23 @@ function VentanillasPanel({
       >
         <label className="text-sm text-slate-600">
           Sede
-          <select
-            className={inputClass()}
+          <CustomSelect
+            className="mt-1"
             value={modalSedeId}
-            onChange={(e) => onModalSedeChange(e.target.value ? Number(e.target.value) : "")}
-            required
-          >
-            {sedes.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.nombre}
-              </option>
-            ))}
-          </select>
+            placeholder="Sede…"
+            options={sedes.map((s) => ({ value: s.id, label: s.nombre }))}
+            onChange={(v) => onModalSedeChange(v === "" ? "" : Number(v))}
+          />
         </label>
         <label className="text-sm text-slate-600">
           Sala / Piso
-          <select
-            className={inputClass()}
+          <CustomSelect
+            className="mt-1"
             value={modalSalaId}
-            onChange={(e) => setModalSalaId(e.target.value ? Number(e.target.value) : "")}
-            required
-          >
-            {modalSalas.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.nombre}
-              </option>
-            ))}
-          </select>
+            placeholder="Sala / Piso…"
+            options={modalSalas.map((s) => ({ value: s.id, label: s.nombre }))}
+            onChange={(v) => setModalSalaId(v === "" ? "" : Number(v))}
+          />
         </label>
         <label className="text-sm text-slate-600">
           Número

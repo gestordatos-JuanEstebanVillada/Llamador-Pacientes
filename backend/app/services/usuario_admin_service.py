@@ -13,10 +13,23 @@ def normalize_username(username: str) -> str:
     return username.strip().upper()
 
 
+def find_usuario_by_username(db: Session, username_clean: str) -> Usuario | None:
+    if not username_clean:
+        return None
+    return (
+        db.query(Usuario)
+        .filter(func.upper(func.trim(Usuario.username)) == username_clean)
+        .first()
+    )
+
+
 def assert_username_available(db: Session, username_clean: str, exclude_id: int | None = None) -> None:
     if not username_clean:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="El nombre de usuario no puede estar vacío.")
-    q = db.query(Usuario.id).filter(func.upper(func.trim(Usuario.username)) == username_clean)
+    q = db.query(Usuario.id).filter(
+        func.upper(func.trim(Usuario.username)) == username_clean,
+        Usuario.activo == 1,
+    )
     if exclude_id is not None:
         q = q.filter(Usuario.id != exclude_id)
     if q.first():
@@ -109,3 +122,32 @@ def build_usuarios_out(db: Session, users: list[Usuario]) -> list[UsuarioOut]:
 
 def build_usuario_out(db: Session, user: Usuario) -> UsuarioOut:
     return build_usuarios_out(db, [user])[0]
+
+
+def apply_usuario_create_fields(
+    db: Session,
+    row: Usuario,
+    *,
+    username_clean: str,
+    password_hash: str,
+    rol: str,
+    activo: int,
+    medico_nombre: str | None,
+    medico_id: int | None,
+) -> None:
+    row.username = username_clean
+    row.password_hash = password_hash
+    row.rol = rol
+    row.activo = activo
+    if rol in ("ADMIN", "GESTOR", "PANTALLA", "RECEPCION", "FACTURACION"):
+        row.medico_id = None
+    elif rol == "MEDICO":
+        row.medico_id = medico_id_for_usuario_body(
+            db,
+            rol,
+            medico_nombre,
+            medico_id,
+            existing_medico_id=row.medico_id,
+        )
+    else:
+        row.medico_id = None

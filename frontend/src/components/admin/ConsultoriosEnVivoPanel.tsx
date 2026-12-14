@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   Activity,
   Building2,
+  Calendar,
   Layers,
   RefreshCw,
   Search,
@@ -12,12 +13,15 @@ import {
 } from "lucide-react";
 import toast from "react-hot-toast";
 
+import { AdminLoader } from "./AdminLoader";
+import { CustomSelect } from "../ui/CustomSelect";
 import { api } from "../../lib/api";
 import type {
   ConsultoriosEnVivoResponse,
   ConsultorioEnVivoRow,
   SalaEnVivoGroup,
 } from "../../types";
+import { MedicoAgendaHoyAdminModal } from "./MedicoAgendaHoyAdminModal";
 import { SectionVisibilitySwitch } from "./SectionVisibilitySwitch";
 
 const POLL_MS = 10_000;
@@ -59,6 +63,10 @@ export function ConsultoriosEnVivoPanel({ token, onTotalesChange }: Consultorios
   const [estadoFilter, setEstadoFilter] = useState<EstadoFiltro>("todos");
   const [search, setSearch] = useState("");
   const [openSalasEnVivo, setOpenSalasEnVivo] = useState<Record<number, boolean>>({});
+  const [agendaTarget, setAgendaTarget] = useState<{
+    row: ConsultorioEnVivoRow;
+    salaNombre: string;
+  } | null>(null);
   const loadRef = useRef<() => Promise<void>>(async () => {});
 
   const load = useCallback(async () => {
@@ -86,14 +94,22 @@ export function ConsultoriosEnVivoPanel({ token, onTotalesChange }: Consultorios
   useEffect(() => {
     let ws: WebSocket | null = null;
     let disposed = false;
+    let reconnectTimer: number | null = null;
+    let retryDelay = 1_500;
 
     const connect = () => {
       if (disposed) return;
       ws = new WebSocket(adminOcupacionWsUrl(token));
-      ws.onopen = () => setWsLive(true);
+      ws.onopen = () => {
+        retryDelay = 1_500;
+        setWsLive(true);
+      };
       ws.onclose = () => {
         setWsLive(false);
-        if (!disposed) window.setTimeout(connect, 3000);
+        if (disposed) return;
+        const delay = retryDelay;
+        retryDelay = Math.min(retryDelay * 2, 15_000);
+        reconnectTimer = window.setTimeout(connect, delay);
       };
       ws.onerror = () => ws?.close();
       ws.onmessage = (ev) => {
@@ -111,7 +127,14 @@ export function ConsultoriosEnVivoPanel({ token, onTotalesChange }: Consultorios
     connect();
     return () => {
       disposed = true;
-      ws?.close();
+      if (reconnectTimer != null) window.clearTimeout(reconnectTimer);
+      if (ws) {
+        ws.onopen = null;
+        ws.onclose = null;
+        ws.onerror = null;
+        ws.onmessage = null;
+        ws.close();
+      }
     };
   }, [token]);
 
@@ -142,7 +165,12 @@ export function ConsultoriosEnVivoPanel({ token, onTotalesChange }: Consultorios
   const totales = data?.totales;
 
   if (loading && !data) {
-    return <p className="text-sm text-slate-500">Cargando ocupación en vivo…</p>;
+    return (
+      <AdminLoader
+        mensaje="Cargando ocupación en vivo..."
+        subtitulo="Consultando consultorios y médicos conectados en tiempo real..."
+      />
+    );
   }
 
   return (
@@ -187,37 +215,36 @@ export function ConsultoriosEnVivoPanel({ token, onTotalesChange }: Consultorios
       )}
 
       <div className="flex flex-col gap-3 rounded-xl border border-gray-100 bg-white p-4 shadow-sm lg:flex-row lg:items-center lg:flex-wrap">
-        <select
-          className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-slate-800 outline-none focus:border-rose-500 lg:max-w-xs"
-          value={sedeFilter}
-          onChange={(e) => setSedeFilter(e.target.value ? Number(e.target.value) : "")}
+        <CustomSelect
+          className="w-full lg:max-w-xs"
           aria-label="Filtrar por sede"
-        >
-          <option value="">Todas las sedes</option>
-          {sedeOptions.map((s) => (
-            <option key={s.sede_id} value={s.sede_id}>
-              {s.sede_nombre}
-            </option>
-          ))}
-        </select>
+          value={sedeFilter}
+          placeholder="Todas las sedes"
+          options={[
+            { value: "", label: "Todas las sedes" },
+            ...sedeOptions.map((s) => ({ value: s.sede_id, label: s.sede_nombre })),
+          ]}
+          onChange={(v) => setSedeFilter(v === "" ? "" : Number(v))}
+        />
 
         <EstadoPills value={estadoFilter} onChange={setEstadoFilter} />
 
         <div className="relative min-w-[200px] flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
-            type="search"
+            type="text"
+            autoComplete="off"
             className="w-full rounded-lg border border-gray-200 py-2 pl-9 pr-9 text-sm outline-none focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20"
             placeholder="Médico, usuario o consultorio..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
-          {search && (
+          {search.length > 0 && (
             <button
               type="button"
-              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-slate-400 hover:bg-slate-100"
+              className="search-clear-btn"
               onClick={() => setSearch("")}
-              aria-label="Limpiar"
+              aria-label="Limpiar búsqueda"
             >
               <X className="h-4 w-4" />
             </button>
@@ -244,6 +271,9 @@ export function ConsultoriosEnVivoPanel({ token, onTotalesChange }: Consultorios
                     onToggle={(visible) =>
                       setOpenSalasEnVivo((prev) => ({ ...prev, [sala.sala_id]: visible }))
                     }
+                    onVerAgenda={(row) =>
+                      setAgendaTarget({ row, salaNombre: sala.sala_nombre })
+                    }
                   />
                 ))}
               </div>
@@ -251,6 +281,14 @@ export function ConsultoriosEnVivoPanel({ token, onTotalesChange }: Consultorios
           ))}
         </div>
       )}
+
+      <MedicoAgendaHoyAdminModal
+        open={agendaTarget !== null}
+        token={token}
+        row={agendaTarget?.row ?? null}
+        salaNombre={agendaTarget?.salaNombre ?? ""}
+        onClose={() => setAgendaTarget(null)}
+      />
     </div>
   );
 }
@@ -259,10 +297,12 @@ function SalaEnVivoBlock({
   sala,
   open,
   onToggle,
+  onVerAgenda,
 }: {
   sala: SalaEnVivoGroup & { consultorios: ConsultorioEnVivoRow[] };
   open: boolean;
   onToggle: (visible: boolean) => void;
+  onVerAgenda: (row: ConsultorioEnVivoRow) => void;
 }) {
   const total = sala.consultorios.length;
   const enLinea = sala.consultorios.filter((c) => c.ocupado).length;
@@ -301,7 +341,7 @@ function SalaEnVivoBlock({
           >
             <div className="mt-3.5 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
               {sala.consultorios.map((c) => (
-                <ConsultorioCard key={c.consultorio_id} row={c} />
+                <ConsultorioCard key={c.consultorio_id} row={c} onVerAgenda={onVerAgenda} />
               ))}
             </div>
           </motion.div>
@@ -416,7 +456,13 @@ function EstadoPills({
   );
 }
 
-function ConsultorioCard({ row }: { row: ConsultorioEnVivoRow }) {
+function ConsultorioCard({
+  row,
+  onVerAgenda,
+}: {
+  row: ConsultorioEnVivoRow;
+  onVerAgenda: (row: ConsultorioEnVivoRow) => void;
+}) {
   const title = row.descripcion?.trim()
     ? `Consultorio ${row.numero} — ${row.descripcion}`
     : `Consultorio ${row.numero}`;
@@ -444,6 +490,16 @@ function ConsultorioCard({ row }: { row: ConsultorioEnVivoRow }) {
             <span className="text-slate-500"> · Último {row.ultimo_llamado_hora}</span>
           )}
         </p>
+        {row.username && (
+          <button
+            type="button"
+            onClick={() => onVerAgenda(row)}
+            className="mt-3 inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-200 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-700 shadow-sm transition-colors hover:border-emerald-300 hover:bg-emerald-50"
+          >
+            <Calendar className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            Ver agenda hoy
+          </button>
+        )}
       </article>
     );
   }

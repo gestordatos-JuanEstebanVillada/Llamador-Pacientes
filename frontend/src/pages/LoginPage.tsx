@@ -1,4 +1,5 @@
 import { FormEvent, useState } from "react";
+import { Eye, EyeOff } from "lucide-react";
 import { Navigate, useNavigate } from "react-router-dom";
 
 import { BrandLogo } from "../components/BrandLogo";
@@ -14,6 +15,7 @@ export default function LoginPage() {
   const navigate = useNavigate();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [mostrarPassword, setMostrarPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -32,6 +34,10 @@ export default function LoginPage() {
     setLoading(true);
     try {
       const session = await login(username.trim(), password);
+      if (!session.rol) {
+        setError("El servidor no devolvió el rol del usuario");
+        return;
+      }
       navigate(routeAfterLogin(session.rol), { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Error al iniciar sesión");
@@ -60,14 +66,29 @@ export default function LoginPage() {
           </div>
           <div>
             <label className="block text-sm font-medium text-slate-800 mb-1">Contraseña</label>
-            <input
-              type="password"
-              className={inputClass}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              autoComplete="current-password"
-              required
-            />
+            <div className="relative">
+              <input
+                type={mostrarPassword ? "text" : "password"}
+                className={`${inputClass} pr-10 [&::-ms-clear]:hidden [&::-ms-reveal]:hidden`}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="current-password"
+                required
+              />
+              <button
+                type="button"
+                onClick={() => setMostrarPassword((v) => !v)}
+                className="absolute inset-y-0 right-0 flex cursor-pointer items-center pr-3 text-slate-400 transition-colors hover:text-slate-600"
+                aria-label={mostrarPassword ? "Ocultar contraseña" : "Mostrar contraseña"}
+                title={mostrarPassword ? "Ocultar contraseña" : "Mostrar contraseña"}
+              >
+                {mostrarPassword ? (
+                  <EyeOff className="h-4 w-4" aria-hidden />
+                ) : (
+                  <Eye className="h-4 w-4" aria-hidden />
+                )}
+              </button>
+            </div>
           </div>
           {error && <p className="text-sm text-red-600">{error}</p>}
           <button

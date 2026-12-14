@@ -5,7 +5,9 @@ import type { CurrentCall, PatientCallEvent, ScreenWsMessage } from "../types";
 
 const PING_INTERVAL_MS = 5_000;
 const PONG_TIMEOUT_MS = 3_000;
-const FAST_RECONNECT_MS = 1_500;
+const BACKOFF_INITIAL_MS = 1_500;
+const BACKOFF_MAX_MS = 15_000;
+const FAST_RECONNECT_MS = BACKOFF_INITIAL_MS;
 const CATCHUP_RECENT_MS = 3 * 60 * 1000;
 
 function wsUrl(salaId: number, token: string): string {
@@ -138,6 +140,7 @@ export function useSalaWebSocket({
     if (!enabled || !salaId || !token) return;
 
     let cancelled = false;
+    let retryDelayMs = BACKOFF_INITIAL_MS;
     const sessionId = ++wsEffectSessionRef.current;
 
     const recoverPendingCalls = async () => {
@@ -202,6 +205,7 @@ export function useSalaWebSocket({
       ws.onopen = () => {
         if (cancelled || sessionId !== wsEffectSessionRef.current) return;
         retryRef.current = 0;
+        retryDelayMs = BACKOFF_INITIAL_MS;
         setStatus("connected");
         startHeartbeat(ws);
         void recoverPendingCalls();
@@ -251,8 +255,11 @@ export function useSalaWebSocket({
         setStatus("reconnecting");
         const delay =
           typeof navigator !== "undefined" && !navigator.onLine
-            ? FAST_RECONNECT_MS
-            : Math.min(30_000, 1000 * 2 ** retryRef.current);
+            ? BACKOFF_INITIAL_MS
+            : retryDelayMs;
+        if (typeof navigator === "undefined" || navigator.onLine) {
+          retryDelayMs = Math.min(retryDelayMs * 2, BACKOFF_MAX_MS);
+        }
         retryRef.current += 1;
         scheduleReconnect(delay, connect);
       };

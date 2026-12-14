@@ -31,6 +31,8 @@ from app.schemas.digiturno import (
     PrioridadUpdate,
     TurnoCreate,
     TurnoLlamarBody,
+    FacturacionEstadoConexionBody,
+    FacturacionEstadoConexionOut,
     TurnoOut,
     AsignacionVentanillasOut,
     AsignacionVentanillasResumenOut,
@@ -44,29 +46,55 @@ from app.schemas.digiturno import (
     VentanillaBase,
     VentanillaUpdate,
     VentanillaOut,
+    RecepcionPuestoBase,
+    RecepcionPuestoUpdate,
+    RecepcionPuestoOut,
+    AsignacionRecepcionesOut,
+    RecepcionOperativaOut,
+    RecepcionLetrasDisponiblesOut,
 )
 from app.services.digiturno_service import TurnoActivoEnVentanillaError
 from app.services.audit_service import registrar_auditoria
 from app.services.digiturno_paciente_service import consultar_paciente_por_cedula
 from app.services import digiturno_service as svc
+from app.services import digiturno_recepcion_puesto as recep_svc
+from app.services.digiturno_produccion_facturacion_service import produccion_facturacion
+from app.services import digiturno_facturacion_conexion_service as fac_conexion_svc
+from app.schemas.digiturno_produccion import ProduccionFacturacionOut
+from app.utils.timezone import today_bogota
+from app.services.digiturno_ventanilla_kind import display_puesto_nombre
 from app.websocket.manager import sala_manager
 
 router = APIRouter(prefix="/api/digiturno", tags=["digiturno"])
 
 
-def _turno_out(turno) -> TurnoOut:
+def _turno_out(turno, *, db: Session | None = None) -> TurnoOut:
     if isinstance(turno, dict):
         return TurnoOut(**turno)
-    return TurnoOut(**svc.turno_to_dict(turno))
+    data = svc.turno_to_dict(turno)
+    if db is not None and not data.get("sala_nombre"):
+        from app.models.entities import Sala
+
+        sala = db.query(Sala).filter(Sala.id == turno.sala_id).first()
+        data["sala_nombre"] = sala.nombre if sala else ""
+    return TurnoOut(**data)
 
 
 async def _notify_cola(
     sala_id: int,
     *,
+    sede_id: int | None = None,
+    db: Session | None = None,
     action: str | None = None,
     codigo_ficha: str | None = None,
 ) -> None:
-    payload = svc.cola_actualizada_payload(sala_id, action=action, codigo_ficha=codigo_ficha)
+    if sede_id is None and db is not None:
+        from app.models.entities import Sala
+
+        sede_id = db.query(Sala.sede_id).filter(Sala.id == sala_id).scalar()
+    payload = svc.cola_actualizada_payload(
+        sala_id, sede_id=int(sede_id) if sede_id is not None else None, action=action, codigo_ficha=codigo_ficha
+    )
     await sala_manager.send_digiturno_sala(sala_id, payload)
 
 
@@ -467,7 +495,7 @@ async def delete_ventanilla(
 def get_paciente_cedula(
     cedula: str,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(require_recepcion),
+    _: Usuario = Depends(require_digiturno_read),
 ):
     data = consultar_paciente_por_cedula(db, cedula)
     return PacienteConsultaOut(**data)
@@ -501,8 +529,13 @@ async def post_turno(
         f"Ficha {turno.codigo_ficha} cédula {turno.paciente_cedula}",
     )
     db.commit()
-    await _notify_cola(body.sala_id, action="nueva_ficha", codigo_ficha=turno.codigo_ficha)
-    return _turno_out(turno)
+    await _notify_cola(
+        body.sala_id,
+        sede_id=body.sede_id,
+        action="nueva_ficha",
+        codigo_ficha=turno.codigo_ficha,
+    )
+    return _turno_out(turno, db=db)
 
 
 @router.patch("/turnos/{turno_id}/reasignar-letra", response_model=TurnoOut)
@@ -531,23 +564,69 @@ async def patch_reasignar_letra(
         detalle += f" — {body.motivo}"
     await registrar_auditoria(db, user, "DIGITURNO", "REASIGNAR_LETRA", detalle)
     db.commit()
-    await _notify_cola(turno.sala_id)
+    await _notify_cola(turno.sala_id, sede_id=turno.sede_id)
     return _turno_out(turno)
 
 
 @router.get("/turnos/hoy", response_model=list[TurnoOut])
 def get_turnos_hoy(
-    sede_id: int | None = Query(None),
+    sede_id: int = Query(..., description="Sede activa en recepción (aislamiento entre sedes)"),
     sala_id: int | None = Query(None),
     estado: str | None = Query(None),
     busqueda: str | None = Query(None),
     db: Session = Depends(get_db),
     _: Usuario = Depends(require_recepcion),
 ):
-    return [_turno_out(t) for t in svc.list_turnos_hoy(db, sede_id=sede_id, sala_id=sala_id, estado=estado, busqueda=busqueda)]
+    return [
+        _turno_out(t)
+        for t in svc.list_turnos_hoy(db, sede_id=sede_id, sala_id=sala_id, estado=estado, busqueda=busqueda)
+    ]
 
 
 # --- Facturación ---
+
+
+@router.post("/facturacion/desconectar", response_model=MessageOut)
+def post_facturacion_desconectar(
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_facturacion),
+):
+    """Libera ventanillas del usuario (cierre de sesión, pestaña o login en otro dispositivo)."""
+    fac_conexion_svc.cerrar_pausas_usuario(db, user, user.id)
+    svc.liberar_todos_puestos_usuario(db, user.id)
+    db.commit()
+    return MessageOut(message="Ventanilla liberada")
+
+
+@router.get("/facturacion/estado-conexion", response_model=FacturacionEstadoConexionOut)
+def get_facturacion_estado_conexion(
+    ventanilla_id: int = Query(..., ge=1),
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_facturacion),
+):
+    return fac_conexion_svc.consultar_estado_conexion(db, user, ventanilla_id)
+
+
+@router.post("/facturacion/estado-conexion", response_model=FacturacionEstadoConexionOut)
+def post_facturacion_estado_conexion(
+    body: FacturacionEstadoConexionBody,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_facturacion),
+):
+    try:
+        data = fac_conexion_svc.establecer_estado_conexion(
+            db,
+            user,
+            ventanilla_id=body.ventanilla_id,
+            sede_id=body.sede_id,
+            sala_id=body.sala_id,
+            desconectado=body.desconectado,
+            motivo=body.motivo,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    db.commit()
+    return data
 
 
 @router.post("/ventanillas/{ventanilla_id}/ocupar", response_model=VentanillaOut)
@@ -601,7 +680,7 @@ async def post_liberar_atrapado(
     fichas = [t.codigo_ficha for t in turnos]
     salas = {t.sala_id for t in turnos}
     for sala_id in salas:
-        await _notify_cola(sala_id, action="liberar_atrapado")
+        await _notify_cola(sala_id, db=db, action="liberar_atrapado")
     await registrar_auditoria(
         db,
         user,
@@ -685,7 +764,7 @@ async def post_asignar_letras_ventanilla(
         f"Ventanilla {ventanilla_id}: letras asignadas",
     )
     db.commit()
-    await _notify_cola(vent.sala_id, action="asignacion_ventanilla_letras")
+    await _notify_cola(vent.sala_id, db=db, action="asignacion_ventanilla_letras")
     return {"ok": True, "ventanilla_id": ventanilla_id}
 
 
@@ -700,6 +779,8 @@ async def delete_letra_ventanilla(
         vent = svc.quitar_letra_ventanilla(db, ventanilla_id, letra_id)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     await registrar_auditoria(
         db,
         user,
@@ -708,7 +789,7 @@ async def delete_letra_ventanilla(
         f"Ventanilla {ventanilla_id}: letra {letra_id} removida",
     )
     db.commit()
-    await _notify_cola(vent.sala_id, action="asignacion_ventanilla_letras")
+    await _notify_cola(vent.sala_id, db=db, action="asignacion_ventanilla_letras")
     return {"ok": True}
 
 
@@ -722,6 +803,8 @@ async def delete_todas_letras_ventanilla(
         vent = svc.limpiar_letras_ventanilla(db, ventanilla_id)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     await registrar_auditoria(
         db,
         user,
@@ -730,18 +813,357 @@ async def delete_todas_letras_ventanilla(
         f"Ventanilla {ventanilla_id}: asignaciones limpiadas",
     )
     db.commit()
-    await _notify_cola(vent.sala_id, action="asignacion_ventanilla_letras")
+    await _notify_cola(vent.sala_id, db=db, action="asignacion_ventanilla_letras")
     return {"ok": True}
+
+
+@router.get("/admin/recepciones", response_model=list[RecepcionPuestoOut])
+def get_admin_recepciones(
+    sala_id: int | None = Query(None),
+    sede_id: int | None = Query(None),
+    solo_activas: bool | None = Query(None),
+    db: Session = Depends(get_db),
+    _: Usuario = Depends(require_digiturno_catalog_write),
+):
+    rows = recep_svc.list_recepciones(
+        db, sala_id, sede_id, solo_activas, include_letras=True
+    )
+    return [RecepcionPuestoOut(**r) for r in rows]
+
+
+@router.post("/admin/recepciones", response_model=RecepcionPuestoOut, status_code=status.HTTP_201_CREATED)
+async def post_admin_recepcion(
+    body: RecepcionPuestoBase,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_digiturno_catalog_write),
+):
+    try:
+        row = recep_svc.create_recepcion(db, body.sala_id, body.nombre, bool(body.activo))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    nombre = display_puesto_nombre(row.numero)
+    await registrar_auditoria(
+        db, user, "DIGITURNO", "CREAR_RECEPCION", f"Puesto {nombre} sala {row.sala_id}"
+    )
+    db.commit()
+    return RecepcionPuestoOut(
+        id=row.id,
+        sala_id=row.sala_id,
+        nombre=nombre,
+        activo=bool(row.activo),
+        descripcion=row.descripcion,
+        fecha_creacion=row.fecha_creacion,
+        letras_asignadas=[],
+    )
+
+
+@router.put("/admin/recepciones/{recepcion_id}", response_model=RecepcionPuestoOut)
+async def put_admin_recepcion(
+    recepcion_id: int,
+    body: RecepcionPuestoUpdate,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_digiturno_catalog_write),
+):
+    try:
+        row = recep_svc.update_recepcion(
+            db,
+            recepcion_id,
+            sala_id=body.sala_id,
+            nombre=body.nombre,
+            activo=bool(body.activo) if body.activo is not None else None,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not row:
+        raise HTTPException(status_code=404, detail="Puesto de recepción no encontrado")
+    await registrar_auditoria(
+        db, user, "DIGITURNO", "EDITAR_RECEPCION", f"Puesto id {recepcion_id}"
+    )
+    db.commit()
+    return RecepcionPuestoOut(
+        id=row.id,
+        sala_id=row.sala_id,
+        nombre=display_puesto_nombre(row.numero),
+        activo=bool(row.activo),
+        descripcion=row.descripcion,
+        fecha_creacion=row.fecha_creacion,
+        letras_asignadas=svc.letras_asignadas_ventanilla(db, row.id),
+    )
+
+
+@router.delete("/admin/recepciones/{recepcion_id}", response_model=MessageOut)
+async def delete_admin_recepcion(
+    recepcion_id: int,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_digiturno_catalog_write),
+):
+    try:
+        if not recep_svc.delete_recepcion(db, recepcion_id):
+            raise HTTPException(status_code=404, detail="Puesto de recepción no encontrado")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await registrar_auditoria(
+        db, user, "DIGITURNO", "ELIMINAR_RECEPCION", f"Puesto id {recepcion_id}"
+    )
+    db.commit()
+    return MessageOut(message="Puesto de recepción eliminado")
+
+
+@router.get("/admin/asignacion-recepciones", response_model=AsignacionRecepcionesOut)
+def get_admin_asignacion_recepciones(
+    sede_id: int = Query(...),
+    sala_id: int = Query(...),
+    db: Session = Depends(get_db),
+    _: Usuario = Depends(require_digiturno_catalog_write),
+):
+    return recep_svc.get_asignacion_recepciones(db, sede_id, sala_id)
+
+
+@router.post("/admin/salas/{sala_id}/letras")
+async def post_asignar_letra_sala_destino(
+    sala_id: int,
+    body: VentanillaLetrasBody,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_digiturno_catalog_write),
+):
+    from app.models.entities import Sala
+
+    try:
+        if body.letra_ids:
+            recep_svc.sync_letras_sala_destino(db, sala_id, body.letra_ids)
+        elif body.letra_id is not None:
+            recep_svc.asignar_letra_sala_destino(db, sala_id, body.letra_id)
+        else:
+            raise HTTPException(status_code=400, detail="Indique letra_id o letra_ids")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    sala = db.query(Sala).filter(Sala.id == sala_id).first()
+    await registrar_auditoria(
+        db,
+        user,
+        "DIGITURNO",
+        "ASIGNAR_LETRA_SALA_RECEPCION",
+        f"Sala {sala_id}: letra {body.letra_id} asignada para fichas",
+    )
+    if sala:
+        await _notify_cola(sala_id, db=db, action="asignacion_recepcion_letras")
+    return {"ok": True, "sala_id": sala_id}
+
+
+@router.delete("/admin/salas/{sala_id}/letras/{letra_id}")
+async def delete_letra_sala_destino(
+    sala_id: int,
+    letra_id: int,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_digiturno_catalog_write),
+):
+    try:
+        recep_svc.quitar_letra_sala_destino(db, sala_id, letra_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    await registrar_auditoria(
+        db,
+        user,
+        "DIGITURNO",
+        "QUITAR_LETRA_SALA_RECEPCION",
+        f"Sala {sala_id}: letra {letra_id} removida",
+    )
+    await _notify_cola(sala_id, db=db, action="asignacion_recepcion_letras")
+    return {"ok": True, "sala_id": sala_id}
+
+
+@router.delete("/admin/salas/{sala_id}/letras")
+async def delete_todas_letras_sala_destino(
+    sala_id: int,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_digiturno_catalog_write),
+):
+    recep_svc.limpiar_letras_sala_destino(db, sala_id)
+    await registrar_auditoria(
+        db,
+        user,
+        "DIGITURNO",
+        "LIMPIAR_LETRAS_SALA_RECEPCION",
+        f"Sala {sala_id}: asignaciones de letras limpiadas",
+    )
+    await _notify_cola(sala_id, db=db, action="asignacion_recepcion_letras")
+    return {"ok": True, "sala_id": sala_id}
+
+
+@router.post("/admin/recepciones/{recepcion_id}/letras")
+async def post_asignar_letras_recepcion(
+    recepcion_id: int,
+    body: VentanillaLetrasBody,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_digiturno_catalog_write),
+):
+    try:
+        recep_svc.asignar_letras_recepcion(
+            db,
+            recepcion_id,
+            letra_id=body.letra_id,
+            letra_ids=body.letra_ids,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await registrar_auditoria(
+        db,
+        user,
+        "DIGITURNO",
+        "ASIGNAR_LETRAS_RECEPCION",
+        f"Puesto recepción {recepcion_id}: letras asignadas",
+    )
+    db.commit()
+    return {"ok": True, "recepcion_id": recepcion_id}
+
+
+@router.delete("/admin/recepciones/{recepcion_id}/letras/{letra_id}")
+async def delete_letra_recepcion(
+    recepcion_id: int,
+    letra_id: int,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_digiturno_catalog_write),
+):
+    try:
+        recep_svc.quitar_letra_recepcion(db, recepcion_id, letra_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await registrar_auditoria(
+        db,
+        user,
+        "DIGITURNO",
+        "QUITAR_LETRA_RECEPCION",
+        f"Puesto {recepcion_id}: letra {letra_id} removida",
+    )
+    db.commit()
+    return {"ok": True}
+
+
+@router.delete("/admin/recepciones/{recepcion_id}/letras")
+async def delete_todas_letras_recepcion(
+    recepcion_id: int,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_digiturno_catalog_write),
+):
+    try:
+        recep_svc.limpiar_letras_recepcion(db, recepcion_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await registrar_auditoria(
+        db,
+        user,
+        "DIGITURNO",
+        "LIMPIAR_LETRAS_RECEPCION",
+        f"Puesto {recepcion_id}: asignaciones limpiadas",
+    )
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/recepcion/desconectar", response_model=MessageOut)
+def post_recepcion_desconectar(
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_recepcion),
+):
+    """Libera puestos de recepción del usuario (cierre de sesión o pestaña)."""
+    svc.liberar_todos_puestos_usuario(db, user.id)
+    return MessageOut(message="Puesto de recepción liberado")
+
+
+@router.get("/recepcion/letras-disponibles", response_model=RecepcionLetrasDisponiblesOut)
+def get_recepcion_letras_disponibles(
+    sede_id: int = Query(...),
+    sala_id: int = Query(...),
+    db: Session = Depends(get_db),
+    _: Usuario = Depends(require_recepcion),
+):
+    try:
+        return recep_svc.letras_disponibles_recepcion_sala(db, sede_id, sala_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/recepcion/puestos", response_model=RecepcionOperativaOut)
+def get_recepcion_puestos_operativos(
+    sede_id: int = Query(...),
+    sala_id: int = Query(...),
+    db: Session = Depends(get_db),
+    _: Usuario = Depends(require_recepcion),
+):
+    data = recep_svc.get_recepcion_operativa(db, sede_id, sala_id)
+    return RecepcionOperativaOut(
+        sede_id=data["sede_id"],
+        sala_id=data["sala_id"],
+        puestos=[RecepcionPuestoOut(**p) for p in data["puestos"]],
+    )
+
+
+@router.post("/recepcion/puestos/{recepcion_id}/ocupar", response_model=RecepcionPuestoOut)
+def post_ocupar_recepcion_puesto(
+    recepcion_id: int,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_recepcion),
+):
+    try:
+        row = recep_svc.ocupar_recepcion_puesto(db, recepcion_id, user.id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return RecepcionPuestoOut(
+        id=row.id,
+        sala_id=row.sala_id,
+        nombre=display_puesto_nombre(row.numero),
+        activo=bool(row.activo),
+        descripcion=row.descripcion,
+        fecha_creacion=row.fecha_creacion,
+        usuario_actual_username=user.username,
+        ocupada=True,
+    )
+
+
+@router.post("/recepcion/puestos/{recepcion_id}/liberar", response_model=RecepcionPuestoOut)
+def post_liberar_recepcion_puesto(
+    recepcion_id: int,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_recepcion),
+):
+    try:
+        row = recep_svc.liberar_recepcion_puesto(db, recepcion_id, user.id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    return RecepcionPuestoOut(
+        id=row.id,
+        sala_id=row.sala_id,
+        nombre=display_puesto_nombre(row.numero),
+        activo=bool(row.activo),
+        descripcion=row.descripcion,
+        fecha_creacion=row.fecha_creacion,
+        usuario_actual_username=None,
+        ocupada=False,
+    )
 
 
 @router.get("/cola/{sala_id}", response_model=ColaFacturacionOut)
 def get_cola(
     sala_id: int,
+    sede_id: int = Query(..., description="Sede de la ventanilla conectada"),
     ventanilla_id: int | None = Query(None),
     db: Session = Depends(get_db),
     _: Usuario = Depends(require_facturacion),
 ):
-    data = svc.cola_facturacion(db, sala_id, ventanilla_id)
+    try:
+        data = svc.cola_facturacion(db, sede_id, sala_id, ventanilla_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return ColaFacturacionOut(
         turnos=[_turno_out(t) for t in data["turnos"]],
         letras_asignadas=data.get("letras_asignadas") or [],
@@ -776,9 +1198,12 @@ async def post_llamar_siguiente(
             status_code=404, detail="No hay fichas en espera en esta sala"
         ) from None
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        msg = str(exc)
+        if "modo desconectado" in msg.lower():
+            raise HTTPException(status_code=409, detail=msg) from exc
+        raise HTTPException(status_code=400, detail=msg) from exc
     await _notify_llamado(turno)
-    await _notify_cola(turno.sala_id)
+    await _notify_cola(turno.sala_id, sede_id=turno.sede_id)
     return _turno_out(turno)
 
 
@@ -796,9 +1221,32 @@ async def post_llamar_turno(
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
+        msg = str(exc)
+        if "modo desconectado" in msg.lower():
+            raise HTTPException(status_code=409, detail=msg) from exc
+        raise HTTPException(status_code=400, detail=msg) from exc
+    await _notify_llamado(turno)
+    await _notify_cola(turno.sala_id, sede_id=turno.sede_id)
+    return _turno_out(turno)
+
+
+@router.post("/turnos/{turno_id}/rellamar-tv", response_model=TurnoOut)
+async def post_rellamar_tv(
+    turno_id: int,
+    body: TurnoLlamarBody,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_facturacion),
+):
+    try:
+        turno = svc.rellamar_turno_en_tv(db, turno_id, body.ventanilla_id, user.id)
+    except TurnoActivoEnVentanillaError as exc:
+        raise _http_409_turno_activo(exc) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     await _notify_llamado(turno)
-    await _notify_cola(turno.sala_id)
+    await _notify_cola(turno.sala_id, sede_id=turno.sede_id)
     return _turno_out(turno)
 
 
@@ -814,7 +1262,7 @@ async def post_iniciar_atencion(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    await _notify_cola(turno.sala_id)
+    await _notify_cola(turno.sala_id, sede_id=turno.sede_id)
     return _turno_out(turno)
 
 
@@ -830,7 +1278,7 @@ async def post_finalizar_facturacion(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    await _notify_cola(turno.sala_id)
+    await _notify_cola(turno.sala_id, sede_id=turno.sede_id)
     return _turno_out(turno)
 
 
@@ -846,7 +1294,7 @@ async def post_no_presentado(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    await _notify_cola(turno.sala_id)
+    await _notify_cola(turno.sala_id, sede_id=turno.sede_id)
     return _turno_out(turno)
 
 
@@ -864,7 +1312,7 @@ async def post_anular_turno(
         db, user, "DIGITURNO", "ANULAR_TURNO", f"Ficha {turno.codigo_ficha} anulada"
     )
     db.commit()
-    await _notify_cola(turno.sala_id)
+    await _notify_cola(turno.sala_id, sede_id=turno.sede_id)
     return _turno_out(turno)
 
 
@@ -895,10 +1343,18 @@ async def post_reasignar_turno(
         detalle += f" — {body.motivo}"
     await registrar_auditoria(db, user, "DIGITURNO", "REASIGNAR_TURNO", detalle)
     db.commit()
-    await _notify_cola(sala_origen, action="reasignar", codigo_ficha=turno.codigo_ficha)
+    await _notify_cola(
+        sala_origen,
+        sede_id=turno.sede_id,
+        action="reasignar",
+        codigo_ficha=turno.codigo_ficha,
+    )
     if body.sala_destino_id != sala_origen:
         await _notify_cola(
-            body.sala_destino_id, action="reasignar", codigo_ficha=turno.codigo_ficha
+            body.sala_destino_id,
+            db=db,
+            action="reasignar",
+            codigo_ficha=turno.codigo_ficha,
         )
     return _turno_out(turno)
 
@@ -924,7 +1380,7 @@ async def patch_reasignar_ventanilla(
     await registrar_auditoria(db, user, "DIGITURNO", "REASIGNAR_VENTANILLA", detalle)
     db.commit()
     await _notify_llamado(turno)
-    await _notify_cola(turno.sala_id)
+    await _notify_cola(turno.sala_id, sede_id=turno.sede_id)
     return _turno_out(turno)
 
 
@@ -975,3 +1431,21 @@ def get_estadisticas(
         raise HTTPException(status_code=400, detail="fecha_fin debe ser >= fecha_inicio")
     data = svc.estadisticas_digiturno(db, fecha_inicio, fecha_fin, sede_id, sala_id, letra_id)
     return EstadisticasDigiturnoOut(**data)
+
+
+@router.get("/analitica/produccion-facturacion", response_model=ProduccionFacturacionOut)
+def get_produccion_facturacion(
+    fecha_inicio: date | None = Query(None),
+    fecha_fin: date | None = Query(None),
+    sede_id: int | None = Query(None, ge=1),
+    sala_id: int | None = Query(None, ge=1),
+    facturador_id: int | None = Query(None, ge=1),
+    db: Session = Depends(get_db),
+    _: Usuario = Depends(require_admin_panel),
+):
+    today = today_bogota()
+    ini = fecha_inicio or today
+    fin = fecha_fin or today
+    if fin < ini:
+        raise HTTPException(status_code=400, detail="fecha_fin debe ser >= fecha_inicio")
+    return produccion_facturacion(db, ini, fin, sede_id, sala_id, facturador_id)

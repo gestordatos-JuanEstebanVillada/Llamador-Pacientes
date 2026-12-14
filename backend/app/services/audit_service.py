@@ -39,3 +39,27 @@ async def registrar_auditoria(
     )
     db.add(row)
     db.flush()
+
+
+def registrar_auditoria_sync(
+    db: Session,
+    usuario: Usuario | None,
+    modulo: str,
+    accion: str,
+    detalles: str,
+) -> int:
+    """Igual que `registrar_auditoria`, síncrono; devuelve el ID del registro."""
+    usuario_id, nombre_usuario, rol_usuario = _snapshot_usuario(usuario)
+    detalle_text = (detalles or "")[:4000]
+    row = Auditoria(
+        usuario_id=usuario_id,
+        nombre_usuario=nombre_usuario,
+        rol_usuario=rol_usuario,
+        modulo=modulo,
+        accion=accion,
+        detalles=detalle_text,
+        fecha=now_bogota(),
+    )
+    db.add(row)
+    db.flush()
+    return int(row.id)

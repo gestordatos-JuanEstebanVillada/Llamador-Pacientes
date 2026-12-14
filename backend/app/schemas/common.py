@@ -157,6 +157,7 @@ class TokenResponse(BaseModel):
     rol: str
     username: str
     medico_id: int | None = None
+    medico_nombre: str | None = None
 
 
 class CallCreate(BaseModel):
@@ -233,6 +234,31 @@ class CitasHoyOut(BaseModel):
     fecha: date
     username: str
     data: list[CitaHoyRowOut]
+
+
+class AdminCitaHoyRowOut(BaseModel):
+    hora: str
+    paciente: str
+    documento: str | None = None
+    eps: str | None = None
+    servicio: str | None = None
+    estado_cita: str
+    llamado_hoy: bool
+    hora_llamado: str | None = None
+    pactid: str | None = None
+    citcar: str | None = None
+
+
+class AdminAgendaHoyOut(BaseModel):
+    fecha: date
+    medico_nombre: str
+    username: str
+    consultorio_numero: str | None = None
+    consultorio_descripcion: str | None = None
+    total: int
+    llamadas_o_atendidas: int
+    pendientes: int
+    citas: list[AdminCitaHoyRowOut]
 
 
 class MedicoCallsTodayOut(BaseModel):

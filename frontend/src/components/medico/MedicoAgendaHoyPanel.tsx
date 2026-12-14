@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { ChevronDown, Loader2, RefreshCw } from "lucide-react";
+import { ChevronDown, RefreshCw } from "lucide-react";
 
+import { AdminLoader } from "../admin/AdminLoader";
 import { loadStoredAuthSession } from "../../constants/storage";
 import { api } from "../../lib/api";
 import { formatLongDateFromIso } from "../../lib/dateBogota";
@@ -28,6 +29,8 @@ interface MedicoAgendaHoyPanelProps {
   fetchEnabled: boolean;
   onSelectPatient?: (nombre: string) => void;
   refreshKey?: number;
+  expanded?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
 }
 
 export function MedicoAgendaHoyPanel({
@@ -36,8 +39,16 @@ export function MedicoAgendaHoyPanel({
   fetchEnabled,
   onSelectPatient,
   refreshKey = 0,
+  expanded,
+  onExpandedChange,
 }: MedicoAgendaHoyPanelProps) {
-  const [isExpanded, setIsExpanded] = useState(false);
+  const [internalExpanded, setInternalExpanded] = useState(false);
+  const isExpanded = expanded ?? internalExpanded;
+  const setExpanded = (value: boolean | ((prev: boolean) => boolean)) => {
+    const next = typeof value === "function" ? value(isExpanded) : value;
+    if (expanded !== undefined) onExpandedChange?.(next);
+    else setInternalExpanded(next);
+  };
   const [data, setData] = useState<CitasHoy | null>(null);
   const [loading, setLoading] = useState(fetchEnabled);
   const [error, setError] = useState<string | null>(null);
@@ -102,7 +113,7 @@ export function MedicoAgendaHoyPanel({
     <section className="rounded-xl border border-gray-100 bg-white shadow-sm overflow-hidden">
       <button
         type="button"
-        onClick={() => setIsExpanded((v) => !v)}
+        onClick={() => setExpanded((v) => !v)}
         className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left hover:bg-slate-50/80 transition-colors"
         aria-expanded={isExpanded}
       >
@@ -124,7 +135,7 @@ export function MedicoAgendaHoyPanel({
             title="Actualizar agenda"
             aria-label="Actualizar agenda"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden />
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden />
           </button>
           <ChevronDown
             className={`h-5 w-5 shrink-0 text-slate-500 transition-transform duration-200 ${
@@ -143,11 +154,12 @@ export function MedicoAgendaHoyPanel({
             </p>
           )}
 
-          {fetchEnabled && loading && !data && !error && (
-            <div className="flex flex-col items-center gap-3 py-8 text-sm text-slate-600">
-              <Loader2 className="h-8 w-8 animate-spin text-rose-600" aria-hidden />
-              Cargando citas agendadas hoy…
-            </div>
+          {fetchEnabled && loading && !error && (
+            <AdminLoader
+              variant="compact"
+              mensaje="Cargando citas agendadas hoy..."
+              subtitulo="Consultando agenda médica del día..."
+            />
           )}
 
           {fetchEnabled && error && (
@@ -169,7 +181,7 @@ export function MedicoAgendaHoyPanel({
             </p>
           )}
 
-          {fetchEnabled && data && data.data.length > 0 && (
+          {fetchEnabled && !loading && data && data.data.length > 0 && (
             <>
               {fechaLabel && <p className="text-xs text-gray-500 mb-3">{fechaLabel} · Colombia</p>}
               <div className="max-h-[520px] overflow-y-auto rounded-lg border border-gray-100">

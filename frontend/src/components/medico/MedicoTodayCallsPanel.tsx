@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ChevronDown, RefreshCw } from "lucide-react";
 
+import { AdminLoader } from "../admin/AdminLoader";
 import { api } from "../../lib/api";
 import { formatLongDateFromIso, formatTimeBogota } from "../../lib/dateBogota";
 import type { MedicoCallsToday } from "../../types";
@@ -10,12 +11,22 @@ const PAGE_SIZE = 5;
 export function MedicoTodayCallsPanel({
   token,
   refreshKey = 0,
+  expanded,
+  onExpandedChange,
 }: {
   token: string;
   /** Incrementar tras una nueva llamada para recargar la lista. */
   refreshKey?: number;
+  expanded?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = expanded ?? internalOpen;
+  const setOpen = (value: boolean | ((prev: boolean) => boolean)) => {
+    const next = typeof value === "function" ? value(open) : value;
+    if (expanded !== undefined) onExpandedChange?.(next);
+    else setInternalOpen(next);
+  };
   const [page, setPage] = useState(1);
   const [data, setData] = useState<MedicoCallsToday | null>(null);
   const [loading, setLoading] = useState(true);
@@ -78,26 +89,26 @@ export function MedicoTodayCallsPanel({
               disabled={loading}
               className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-50 disabled:opacity-50"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden />
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden />
               Actualizar
             </button>
           </div>
 
           {error && <p className="text-sm text-red-600 mb-2">{error}</p>}
 
-          {loading && !data && (
-            <div className="space-y-2 py-4">
-              {[1, 2, 3].map((i) => (
-                <div key={i} className="h-10 animate-pulse rounded-lg bg-gray-100" />
-              ))}
-            </div>
+          {loading && (
+            <AdminLoader
+              variant="compact"
+              mensaje="Cargando pacientes atendidos hoy..."
+              subtitulo="Consultando llamadas del día..."
+            />
           )}
 
-          {data && data.data.length === 0 && !loading && (
+          {!loading && data && data.data.length === 0 && (
             <p className="text-sm text-gray-500 py-6 text-center">Aún no ha llamado pacientes hoy.</p>
           )}
 
-          {data && data.data.length > 0 && (
+          {!loading && data && data.data.length > 0 && (
             <>
               <div className="overflow-x-auto rounded-lg border border-gray-100">
                 <table className="w-full text-sm">

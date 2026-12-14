@@ -17,6 +17,10 @@ import {
   Ticket,
   Users,
   Warehouse,
+  Route,
+  ConciergeBell,
+  Tv,
+  UserCheck,
 } from "lucide-react";
 
 import { BrandLogo } from "../BrandLogo";
@@ -50,12 +54,17 @@ type NavItem = {
   icon: ReactNode;
   to: string;
   children?: NavSubItem[];
+  adminOnly?: boolean;
 };
 
 type NavCategory = {
   title: string;
   items: NavItem[];
 };
+
+const VENTANILLAS_BASE = "/admin/digiturno/ventanillas";
+const RECEPCION_ADMIN_BASE = "/admin/digiturno/recepcion/asignacion";
+const TRAZABILIDAD_BASE = "/admin/digiturno/trazabilidad";
 
 const LLAMADOR_NAV: NavCategory[] = [
   {
@@ -90,11 +99,28 @@ const LLAMADOR_NAV: NavCategory[] = [
       },
     ],
   },
+  {
+    title: "Operación",
+    items: [
+      {
+        id: "vista-medico",
+        label: "Vista Médico",
+        to: "/medico/setup",
+        icon: <Stethoscope className="h-5 w-5 shrink-0" />,
+      },
+      {
+        id: "vista-pantalla",
+        label: "Vista Pantalla",
+        to: "/pantalla/setup",
+        icon: <Tv className="h-5 w-5 shrink-0" />,
+      },
+    ],
+  },
 ];
 
 const DIGITURNO_NAV: NavCategory[] = [
   {
-    title: "Digiturno",
+    title: "Tiempos y analítica",
     items: [
       {
         id: "estadisticas",
@@ -103,16 +129,60 @@ const DIGITURNO_NAV: NavCategory[] = [
         icon: <Clock className="h-5 w-5 shrink-0" />,
       },
       {
-        id: "prioridades",
-        label: "Prioridades",
-        to: "/admin/digiturno/prioridades",
-        icon: <Ticket className="h-5 w-5 shrink-0" />,
+        id: "trazabilidad",
+        label: "Trazabilidad y Tiempos",
+        to: TRAZABILIDAD_BASE,
+        icon: <Route className="h-5 w-5 shrink-0" />,
+        adminOnly: true,
+        children: [
+          {
+            id: "trazabilidad-resumen",
+            label: "Resumen y Tiempos",
+            to: `${TRAZABILIDAD_BASE}/resumen`,
+          },
+          {
+            id: "trazabilidad-pacientes",
+            label: "Trazabilidad por paciente",
+            to: `${TRAZABILIDAD_BASE}/pacientes`,
+          },
+        ],
       },
       {
-        id: "letras",
-        label: "Letras por EPS",
-        to: "/admin/digiturno/letras",
-        icon: <Hash className="h-5 w-5 shrink-0" />,
+        id: "produccion-facturacion",
+        label: "Producción Facturación",
+        to: "/admin/digiturno/produccion-facturacion",
+        icon: <UserCheck className="h-5 w-5 shrink-0" />,
+        adminOnly: true,
+      },
+    ],
+  },
+  {
+    title: "Gestión clínica",
+    items: [
+      {
+        id: "digiturno-sedes",
+        label: "Sedes",
+        to: "/admin/digiturno/sedes",
+        icon: <Building2 className="h-5 w-5 shrink-0" />,
+        adminOnly: true,
+      },
+      {
+        id: "digiturno-salas",
+        label: "Salas",
+        to: "/admin/digiturno/salas",
+        icon: <Layers className="h-5 w-5 shrink-0" />,
+        adminOnly: true,
+      },
+    ],
+  },
+  {
+    title: "Configuración Digiturno",
+    items: [
+      {
+        id: "recepcion-admin",
+        label: "Recepción",
+        to: RECEPCION_ADMIN_BASE,
+        icon: <ConciergeBell className="h-5 w-5 shrink-0" />,
       },
       {
         id: "ventanillas",
@@ -133,10 +203,38 @@ const DIGITURNO_NAV: NavCategory[] = [
         ],
       },
       {
+        id: "letras",
+        label: "Letras por EPS",
+        to: "/admin/digiturno/letras",
+        icon: <Hash className="h-5 w-5 shrink-0" />,
+      },
+      {
+        id: "prioridades",
+        label: "Prioridades",
+        to: "/admin/digiturno/prioridades",
+        icon: <Ticket className="h-5 w-5 shrink-0" />,
+      },
+    ],
+  },
+  {
+    title: "Gestión de usuarios",
+    items: [
+      {
         id: "usuarios-digiturno",
         label: "Usuarios",
         to: "/admin/digiturno/usuarios",
         icon: <Users className="h-5 w-5 shrink-0" />,
+      },
+    ],
+  },
+  {
+    title: "Auditoría y control",
+    items: [
+      {
+        id: "digiturno-auditoria",
+        label: "Auditoría",
+        to: "/admin/digiturno/auditoria",
+        icon: <ClipboardList className="h-5 w-5 shrink-0" />,
       },
     ],
   },
@@ -155,6 +253,12 @@ const DIGITURNO_NAV: NavCategory[] = [
         to: "/facturacion",
         icon: <ClipboardList className="h-5 w-5 shrink-0" />,
       },
+      {
+        id: "vista-pantalla-digiturno",
+        label: "Vista Pantalla",
+        to: "/pantalla/setup",
+        icon: <Tv className="h-5 w-5 shrink-0" />,
+      },
     ],
   },
 ];
@@ -165,12 +269,20 @@ interface AdminSidebarProps {
   onLogout: () => void;
   /** Punto verde en «Ocupación en vivo» cuando hay médicos conectados. */
   medicosEnVivo?: number;
+  isAdmin?: boolean;
 }
-
-const VENTANILLAS_BASE = "/admin/digiturno/ventanillas";
 
 function isVentanillasGestiónActive(pathname: string): boolean {
   return pathname === VENTANILLAS_BASE || pathname === `${VENTANILLAS_BASE}/`;
+}
+
+function isRecepcionGestionActive(pathname: string): boolean {
+  return (
+    pathname === RECEPCION_ADMIN_BASE ||
+    pathname.startsWith(`${RECEPCION_ADMIN_BASE}/`) ||
+    pathname === "/admin/digiturno/recepcion" ||
+    pathname.startsWith("/admin/digiturno/recepcion/")
+  );
 }
 
 function isNavItemActive(pathname: string, to: string): boolean {
@@ -182,17 +294,34 @@ export function AdminSidebar({
   onModuleChange,
   onLogout,
   medicosEnVivo = 0,
+  isAdmin = false,
 }: AdminSidebarProps) {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const location = useLocation();
   const nav = adminModule === "digiturno" ? DIGITURNO_NAV : LLAMADOR_NAV;
+  const isDigiturnoNav = adminModule === "digiturno";
+  const navItemLabelClass = isDigiturnoNav
+    ? "text-[13.5px] leading-tight whitespace-normal"
+    : "truncate whitespace-nowrap";
   const [ventanillasOpen, setVentanillasOpen] = useState(() =>
     location.pathname.startsWith(VENTANILLAS_BASE),
+  );
+  const [recepcionAdminOpen, setRecepcionAdminOpen] = useState(() =>
+    location.pathname.includes("/admin/digiturno/recepcion"),
+  );
+  const [trazabilidadOpen, setTrazabilidadOpen] = useState(() =>
+    location.pathname.startsWith(TRAZABILIDAD_BASE),
   );
 
   useEffect(() => {
     if (location.pathname.startsWith(VENTANILLAS_BASE)) {
       setVentanillasOpen(true);
+    }
+    if (location.pathname.includes("/digiturno/recepcion")) {
+      setRecepcionAdminOpen(true);
+    }
+    if (location.pathname.startsWith(TRAZABILIDAD_BASE)) {
+      setTrazabilidadOpen(true);
     }
   }, [location.pathname]);
 
@@ -261,11 +390,18 @@ export function AdminSidebar({
         </div>
       )}
 
-      <nav className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-2 space-y-4">
-        {nav.map((category) => (
-          <div key={category.title}>
+      <nav
+        className={`flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-2 ${
+          adminModule === "digiturno" ? "space-y-0" : "space-y-4"
+        }`}
+      >
+        {nav.map((category, categoryIndex) => (
+          <div
+            key={category.title}
+            className={adminModule === "digiturno" ? `${categoryIndex === 0 ? "mt-2" : "mt-5"}` : undefined}
+          >
             <p
-              className={`px-3 mb-1.5 text-xs font-semibold text-slate-400 uppercase tracking-wider transition-opacity duration-200 ${
+              className={`px-3 mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 transition-opacity duration-200 ${
                 isCollapsed ? "opacity-0 h-0 mb-0 overflow-hidden" : "opacity-100"
               }`}
             >
@@ -273,42 +409,77 @@ export function AdminSidebar({
             </p>
             <ul className="space-y-0.5">
               {category.items.map((item) => {
+                if (item.adminOnly && !isAdmin) return null;
                 const hasChildren = Boolean(item.children?.length) && !isCollapsed;
                 const ventanillasSection = item.id === "ventanillas" && hasChildren;
-                const childActive =
-                  ventanillasSection && location.pathname.startsWith(VENTANILLAS_BASE);
+                const recepcionAdminSection = item.id === "recepcion-admin" && hasChildren;
+                const trazabilidadSection = item.id === "trazabilidad" && hasChildren;
+                const expandableSection =
+                  ventanillasSection || recepcionAdminSection || trazabilidadSection;
+                const sectionBase = ventanillasSection
+                  ? VENTANILLAS_BASE
+                  : recepcionAdminSection
+                    ? RECEPCION_ADMIN_BASE
+                    : trazabilidadSection
+                      ? TRAZABILIDAD_BASE
+                      : "";
+                const sectionOpen = ventanillasSection
+                  ? ventanillasOpen
+                  : recepcionAdminSection
+                    ? recepcionAdminOpen
+                    : trazabilidadOpen;
+                const setSectionOpen = ventanillasSection
+                  ? setVentanillasOpen
+                  : recepcionAdminSection
+                    ? setRecepcionAdminOpen
+                    : setTrazabilidadOpen;
+                const childActive = expandableSection && location.pathname.startsWith(sectionBase);
                 const active =
-                  !ventanillasSection && isNavItemActive(location.pathname, item.to);
+                  !expandableSection && isNavItemActive(location.pathname, item.to);
                 const showLiveDot = item.id === "ocupacion_vivo" && medicosEnVivo > 0;
 
-                if (ventanillasSection) {
+                if (expandableSection) {
                   return (
                     <li key={item.id}>
                       <button
                         type="button"
-                        onClick={() => setVentanillasOpen((o) => !o)}
-                        className={`w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition-colors ${
+                        onClick={() => setSectionOpen((o) => !o)}
+                        title={isCollapsed ? item.label : undefined}
+                        className={`w-full flex items-center gap-2.5 rounded-xl py-2.5 text-sm transition-colors ${
+                          isCollapsed ? "justify-center px-2" : "gap-3 px-3 pr-2"
+                        } ${
                           childActive
                             ? "bg-rose-50 text-[#E11D48] font-medium"
                             : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
                         }`}
                       >
                         <span className={childActive ? "text-[#E11D48]" : "text-slate-500"}>{item.icon}</span>
-                        <span className="min-w-0 flex-1 truncate text-left">{item.label}</span>
-                        <ChevronDown
-                          className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${
-                            ventanillasOpen ? "rotate-180" : ""
+                        <span
+                          className={`min-w-0 flex-1 text-left ${
+                            isCollapsed ? "hidden" : navItemLabelClass
                           }`}
-                          aria-hidden
-                        />
+                        >
+                          {item.label}
+                        </span>
+                        {!isCollapsed && (
+                          <ChevronDown
+                            className={`h-4 w-4 shrink-0 text-slate-400 transition-transform ${
+                              sectionOpen ? "rotate-180" : ""
+                            }`}
+                            aria-hidden
+                          />
+                        )}
                       </button>
-                      {ventanillasOpen && (
+                      {sectionOpen && (
                         <ul className="relative mt-0.5 space-y-0.5 border-l border-slate-200 ml-5 pl-2">
                           {item.children!.map((sub) => {
                             const subActive =
                               sub.to === VENTANILLAS_BASE
                                 ? isVentanillasGestiónActive(location.pathname)
-                                : location.pathname.startsWith(sub.to);
+                                : sub.to === RECEPCION_ADMIN_BASE
+                                  ? isRecepcionGestionActive(location.pathname)
+                                  : location.pathname === sub.to ||
+                                    location.pathname.startsWith(`${sub.to}/`);
                             return (
                               <li key={sub.id}>
                                 <Link
@@ -353,8 +524,8 @@ export function AdminSidebar({
                         )}
                       </span>
                       <span
-                        className={`truncate whitespace-nowrap transition-all duration-200 ${
-                          isCollapsed ? "w-0 opacity-0 hidden" : "opacity-100"
+                        className={`transition-all duration-200 ${
+                          isCollapsed ? "w-0 opacity-0 hidden" : `opacity-100 min-w-0 flex-1 ${navItemLabelClass}`
                         }`}
                       >
                         {item.label}
@@ -375,15 +546,7 @@ export function AdminSidebar({
         ))}
       </nav>
 
-      <div className="mt-auto shrink-0 border-t border-gray-200 p-2 space-y-1">
-        {!isCollapsed && (
-          <Link
-            to="/medico/setup"
-            className="flex items-center gap-2 rounded-xl px-3 py-2 text-sm text-rose-600 hover:bg-rose-50 hover:text-rose-700 transition-colors"
-          >
-            Vista médico
-          </Link>
-        )}
+      <div className="mt-auto shrink-0 border-t border-gray-200 p-2">
         <button
           type="button"
           onClick={onLogout}

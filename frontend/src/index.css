@@ -1,9 +1,101 @@
+@import "driver.js/dist/driver.css";
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* Popover driver.js — identidad Liga */
+.driver-popover.liga-driver-popover {
+  border-radius: 16px;
+  max-width: min(340px, calc(100vw - 24px));
+  padding: 16px 18px;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  box-shadow: 0 12px 40px rgba(15, 23, 42, 0.12);
+  border: 1px solid #e2e8f0;
+}
+
+.driver-popover.liga-driver-popover .driver-popover-title {
+  font-size: 1rem;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.driver-popover.liga-driver-popover .driver-popover-description {
+  font-size: 0.875rem;
+  line-height: 1.45;
+  color: #475569;
+}
+
+.driver-popover.liga-driver-popover .driver-popover-progress-text {
+  font-size: 0.75rem;
+  color: #64748b;
+}
+
+.driver-popover.liga-driver-popover .driver-popover-next-btn {
+  background-color: #e11d48 !important;
+  color: #fff !important;
+  border: none !important;
+  border-radius: 10px !important;
+  padding: 6px 12px !important;
+  font-weight: 600 !important;
+  text-shadow: none !important;
+}
+
+.driver-popover.liga-driver-popover .driver-popover-prev-btn {
+  background-color: #f1f5f9 !important;
+  color: #475569 !important;
+  border: 1px solid #e2e8f0 !important;
+  border-radius: 10px !important;
+  padding: 6px 12px !important;
+  font-weight: 600 !important;
+  text-shadow: none !important;
+}
+
+.driver-popover.liga-driver-popover .driver-popover-close-btn {
+  color: #94a3b8 !important;
+}
+
+.driver-popover.liga-driver-popover .driver-popover-close-btn:hover {
+  color: #64748b !important;
+}
 
 body {
   margin: 0;
   min-height: 100vh;
   font-family: "Segoe UI", system-ui, sans-serif;
+}
+
+/* Oculta la × nativa azul de Chromium en inputs search (respaldo si queda type="search") */
+input[type="search"]::-webkit-search-decoration,
+input[type="search"]::-webkit-search-cancel-button,
+input[type="search"]::-webkit-search-results-button,
+input[type="search"]::-webkit-search-results-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
+@layer components {
+  .search-clear-btn {
+    @apply absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer rounded-lg p-1 text-slate-400 transition-colors hover:text-slate-600;
+  }
+
+  @keyframes admin-ecg-draw {
+    0% {
+      stroke-dashoffset: 128;
+      opacity: 0.65;
+    }
+    50% {
+      opacity: 1;
+    }
+    100% {
+      stroke-dashoffset: 0;
+      opacity: 0.65;
+    }
+  }
+
+  .admin-ecg-line {
+    stroke-dasharray: 128;
+    animation: admin-ecg-draw 1.85s ease-in-out infinite;
+  }
 }

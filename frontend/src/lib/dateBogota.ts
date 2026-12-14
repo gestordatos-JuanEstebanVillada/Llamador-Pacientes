@@ -5,6 +5,11 @@ export function todayIsoBogota(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: BOGOTA_TZ }).format(new Date());
 }
 
+/** Alias explícito para módulos de analítica (America/Bogota). */
+export function getFechaHoyColombia(): string {
+  return todayIsoBogota();
+}
+
 /** Primer día del mes actual en Bogotá (YYYY-MM-DD). */
 export function startOfMonthIsoBogota(): string {
   const today = todayIsoBogota();
@@ -73,6 +78,48 @@ export function formatDigiturnoTimeBogota(iso: string): string {
   }).format(parseDigiturnoTimestamp(iso));
 }
 
+/** Fecha y hora de ficha en Recepción: `YYYY-MM-DD HH:mm` (Bogotá, 24 h). */
+export function formatDigiturnoDateTimeBogota(iso: string): string {
+  const d = parseDigiturnoTimestamp(iso);
+  const ymd = new Intl.DateTimeFormat("en-CA", {
+    timeZone: BOGOTA_TZ,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(d);
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: BOGOTA_TZ,
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(d);
+  const hour = parts.find((p) => p.type === "hour")?.value ?? "00";
+  const minute = parts.find((p) => p.type === "minute")?.value ?? "00";
+  return `${ymd} ${hour}:${minute}`;
+}
+
+/** Fecha y hora con segundos en Bogotá: `YYYY-MM-DD HH:mm:ss` (24 h). */
+export function formatDigiturnoDateTimeSecondsBogota(iso: string): string {
+  const d = parseDigiturnoTimestamp(iso);
+  const ymd = new Intl.DateTimeFormat("en-CA", {
+    timeZone: BOGOTA_TZ,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(d);
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: BOGOTA_TZ,
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).formatToParts(d);
+  const hour = parts.find((p) => p.type === "hour")?.value ?? "00";
+  const minute = parts.find((p) => p.type === "minute")?.value ?? "00";
+  const second = parts.find((p) => p.type === "second")?.value ?? "00";
+  return `${ymd} ${hour}:${minute}:${second}`;
+}
+
 export function formatHourLabelBogota(hour: number): string {
   const hh = String(hour).padStart(2, "0");
   return new Intl.DateTimeFormat("es-CO", {
@@ -80,4 +127,77 @@ export function formatHourLabelBogota(hour: number): string {
     hour: "numeric",
     hour12: true,
   }).format(new Date(`2000-01-01T${hh}:00:00-05:00`));
+}
+
+export type BogotaFechaHoraParts = {
+  /** Clave ordenable `YYYY-MM-DD` en America/Bogota. */
+  dayKey: string;
+  /** `DD/MM/YYYY` */
+  fecha: string;
+  anio: number;
+  mes: number;
+  dia: number;
+  /** `HH:mm:ss` 24h */
+  hora: string;
+};
+
+/** Partes de fecha/hora en zona America/Bogota a partir de timestamp Digiturno. */
+export function bogotaFechaHoraPartsFromIso(iso: string | null | undefined): BogotaFechaHoraParts | null {
+  if (!iso || !String(iso).trim()) return null;
+  const d = parseDigiturnoTimestamp(String(iso));
+  if (Number.isNaN(d.getTime())) return null;
+
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: BOGOTA_TZ,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).formatToParts(d);
+
+  const pick = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)?.value ?? "";
+
+  const anio = Number.parseInt(pick("year"), 10);
+  const mes = Number.parseInt(pick("month"), 10);
+  const dia = Number.parseInt(pick("day"), 10);
+  const hour = pick("hour");
+  const minute = pick("minute");
+  const second = pick("second");
+
+  const dayKey = new Intl.DateTimeFormat("en-CA", {
+    timeZone: BOGOTA_TZ,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(d);
+
+  return {
+    dayKey,
+    fecha: `${String(dia).padStart(2, "0")}/${String(mes).padStart(2, "0")}/${anio}`,
+    anio,
+    mes,
+    dia,
+    hora: `${hour}:${minute}:${second}`,
+  };
+}
+
+/** Convierte hora 0–23 (o string `"18"`, `"18:00"`) a formato 12h (`6:00 PM`). */
+export function formatHoraAmPm(horaRaw: number | string): string {
+  let h: number;
+  if (typeof horaRaw === "string") {
+    const match = horaRaw.trim().match(/^(\d{1,2})/);
+    h = match ? Number.parseInt(match[1], 10) : Number.NaN;
+  } else {
+    h = horaRaw;
+  }
+  if (!Number.isFinite(h) || h < 0 || h > 23) {
+    return String(horaRaw);
+  }
+  const period = h < 12 ? "AM" : "PM";
+  const hour12 = h % 12 === 0 ? 12 : h % 12;
+  return `${hour12}:00 ${period}`;
 }

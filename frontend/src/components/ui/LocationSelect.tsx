@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Check, ChevronDown, Search } from "lucide-react";
+import { Check, ChevronDown, Search, X } from "lucide-react";
 
 import { normalizeSearchText } from "../../lib/searchText";
 
@@ -175,13 +175,24 @@ export function LocationSelect({
                   />
                   <input
                     ref={searchRef}
-                    type="search"
+                    type="text"
+                    autoComplete="off"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="Buscar..."
-                    className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-8 pr-3 text-sm text-slate-800 outline-none focus:border-[#E11D48] focus:ring-2 focus:ring-rose-500/15"
+                    className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-8 pr-8 text-sm text-slate-800 outline-none focus:border-[#E11D48] focus:ring-2 focus:ring-rose-500/15"
                     onKeyDown={(e) => e.stopPropagation()}
                   />
+                  {search.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSearch("")}
+                      className="search-clear-btn right-1.5"
+                      aria-label="Limpiar búsqueda"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden />
+                    </button>
+                  )}
                 </div>
               </div>
             )}

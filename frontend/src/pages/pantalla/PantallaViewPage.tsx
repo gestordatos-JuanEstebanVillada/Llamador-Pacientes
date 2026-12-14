@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { History, Stethoscope } from "lucide-react";
 import { Navigate, useNavigate } from "react-router-dom";
 
 import { BrandLogo } from "../../components/BrandLogo";
+import { CustomSelect } from "../../components/ui/CustomSelect";
 import {
   loadPantallaConfig,
   loadPantallaModoLocal,
@@ -23,6 +24,8 @@ import {
 } from "../../lib/incomingCallDedup";
 import {
   cancelPatientSpeech,
+  enqueueDigiturnoChimeAsync,
+  initScreenSpeechVoices,
   playDingDongAsync,
   resumeAudioContext,
   sleep,
@@ -32,6 +35,7 @@ import { medicalCallAudioKey } from "../../lib/medicalCallAudioKey";
 import { DigiturnoFloatingCard } from "../../components/pantalla/DigiturnoFloatingCard";
 import {
   DIGITURNO_SPOTLIGHT_MS,
+  DigiturnoCallingTicket,
   DigiturnoTicketSpotlight,
   type DigiturnoSpotlightTurno,
 } from "../../components/pantalla/DigiturnoTicketSpotlight";
@@ -48,10 +52,7 @@ import type {
 import institutionalVideoUrl from "../../../video/Videos pantallas unificado - Julio.mp4";
 
 const QUEUE_ITEM_DISPLAY_MS = 5_000;
-const TV_SPRING = { type: "spring" as const, stiffness: 260, damping: 26 };
-const PATIENT_ENTER = { type: "spring" as const, stiffness: 260, damping: 26 };
-const DIGITURNO_FLOAT_SPRING = { type: "spring" as const, stiffness: 250, damping: 25 };
-
+const PATIENT_FADE = { duration: 0.2, ease: "easeOut" as const };
 function eventToCall(ev: PatientCallEvent): CurrentCall {
   return {
     call_id: ev.call_id,
@@ -138,7 +139,7 @@ async function resolveInstitutionalPlaybackSrc(fallbackSrc: string): Promise<str
 
 const DEFAULT_VIDEO_ASPECT = "16 / 9";
 
-function WaitingInstitutionalVideo() {
+function WaitingInstitutionalVideo({ suspended = false }: { suspended?: boolean }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const needsReloadRef = useRef(false);
   const reloadTimerRef = useRef<number | undefined>(undefined);
@@ -253,6 +254,16 @@ function WaitingInstitutionalVideo() {
     }
   }, [playbackSrc]);
 
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (suspended) {
+      video.pause();
+      return;
+    }
+    void video.play().catch(() => {});
+  }, [suspended]);
+
   return (
     <div
       className="relative mx-auto w-full max-w-full overflow-hidden rounded-xl bg-slate-100"
@@ -293,10 +304,10 @@ function PacienteLlamadoTypography({ currentCall }: { currentCall: CurrentCall }
       <span className="text-xs font-bold uppercase tracking-[0.22em] text-[#E11D48] sm:text-sm">
         PACIENTE LLAMADO
       </span>
-      <h1 className="my-3 max-w-2xl break-words text-4xl font-black uppercase leading-[1.08] tracking-tight text-[#0B132B] sm:text-6xl xl:max-w-3xl xl:text-[64px]">
+      <h1 className="my-3 break-words text-[clamp(2.2rem,4.2vw,4.5rem)] font-black uppercase leading-[1.08] tracking-tight text-slate-900">
         {nombre}
       </h1>
-      <p className="mt-1 text-2xl font-medium text-slate-600 sm:text-4xl">
+      <p className="mt-1 text-[clamp(1.5rem,2.4vw,2.6rem)] font-medium text-slate-600">
         Consultorio{" "}
         <span className="font-extrabold text-[#E11D48]">{currentCall.consultorio_numero}</span>
       </p>
@@ -308,37 +319,61 @@ function MedicoCallingScene({
   visualMode,
   currentCall,
   digiturnoEstado,
+  llamadoDigiturnoActivo,
 }: {
   visualMode: ModoVisualizacion;
   currentCall: CurrentCall;
   digiturnoEstado: PantallaDigiturnoEstado | null;
+  llamadoDigiturnoActivo: DigiturnoSpotlightTurno | null;
 }) {
   const isAmbos = visualMode === "AMBOS";
 
+  if (isAmbos) {
+    return (
+      <div className="relative flex w-full flex-1 flex-col items-center justify-center px-6 min-h-[calc(100vh-80px)]">
+        <motion.div
+          key={currentCall.call_id}
+          className="mx-auto flex w-full max-w-3xl flex-col items-center justify-center px-4 text-center xl:max-w-4xl lg:pr-[315px] xl:pr-[240px]"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={PATIENT_FADE}
+        >
+          <PacienteLlamadoTypography currentCall={currentCall} />
+        </motion.div>
+
+        <aside className="z-20 mt-6 flex w-full max-w-sm flex-col gap-3 lg:absolute lg:right-6 lg:top-4 lg:mt-0 lg:w-[290px]">
+          <div className="rounded-2xl border border-slate-200/80 bg-white/95 p-4 shadow-md">
+            <DigiturnoFloatingCard estado={digiturnoEstado} sidebarCompact sidebarPanel />
+          </div>
+          <AnimatePresence mode="popLayout">
+            {llamadoDigiturnoActivo ? (
+              <motion.div
+                key={llamadoDigiturnoActivo.eventKey}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={PATIENT_FADE}
+              >
+                <DigiturnoCallingTicket turno={llamadoDigiturnoActivo} variant="sidebar" />
+              </motion.div>
+            ) : null}
+          </AnimatePresence>
+        </aside>
+      </div>
+    );
+  }
+
   return (
-    <div className="relative flex w-full flex-1 items-center justify-center overflow-hidden px-6">
+    <div className="flex w-full flex-1 items-center justify-center overflow-hidden px-6">
       <motion.div
         key={currentCall.call_id}
-        className="z-10 mx-auto flex w-full max-w-4xl flex-col items-center justify-center text-center lg:px-24"
-        initial={{ opacity: 0, scale: 0.94, y: 16 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.96, y: -12 }}
-        transition={PATIENT_ENTER}
+        className="mx-auto flex w-full max-w-5xl flex-col items-center justify-center px-4 text-center"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={PATIENT_FADE}
       >
         <PacienteLlamadoTypography currentCall={currentCall} />
       </motion.div>
-
-      {isAmbos && (
-        <motion.aside
-          initial={{ opacity: 0, x: 40, scale: 0.95 }}
-          animate={{ opacity: 1, x: 0, scale: 1 }}
-          exit={{ opacity: 0, x: 30, scale: 0.95 }}
-          transition={DIGITURNO_FLOAT_SPRING}
-          className="z-20 mt-8 w-full max-w-[330px] rounded-2xl border border-slate-200/80 bg-white p-5 shadow-[0_12px_36px_rgba(15,23,42,0.07)] lg:absolute lg:right-8 lg:top-[38%] lg:mt-0 lg:-translate-y-1/2 xl:right-12 xl:max-w-[360px]"
-        >
-          <DigiturnoFloatingCard estado={digiturnoEstado} />
-        </motion.aside>
-      )}
     </div>
   );
 }
@@ -494,9 +529,7 @@ function PantallaViewInner({
   const navigate = useNavigate();
 
   const [digiturnoEstado, setDigiturnoEstado] = useState<PantallaDigiturnoEstado | null>(null);
-  const digiturnoQueueRef = useRef<DigiturnoLlamadoEvent[]>([]);
-  const institutionalVideo = useMemo(() => <WaitingInstitutionalVideo />, []);
-
+  const digiturnoChimePendingKeysRef = useRef<Set<string>>(new Set());
   const [mode, setMode] = useState<"waiting" | "calling">("waiting");
   const [currentCall, setCurrentCall] = useState<CurrentCall | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
@@ -511,7 +544,8 @@ function PantallaViewInner({
   const processorChainRef = useRef<Promise<void> | null>(null);
   const seenIdsRef = useRef<Set<string | number>>(new Set());
   const recentCallsMapRef = useRef<Map<string, number>>(new Map());
-  const lastMedicalAudioKeyRef = useRef<string | null>(null);
+  const lastSpokenCallKeyRef = useRef<string | null>(null);
+  const speechSessionIdRef = useRef(0);
   const [audioNeedsUnlock, setAudioNeedsUnlock] = useState(false);
   const displayingCallIdRef = useRef<number | null>(null);
   const historyDisplayTimerRef = useRef<number | null>(null);
@@ -519,6 +553,10 @@ function PantallaViewInner({
   const digiturnoSeenTurnoIdsRef = useRef<Set<number>>(new Set());
   const spotlightTimerRef = useRef<number | null>(null);
   const [digiturnoSpotlight, setDigiturnoSpotlight] = useState<DigiturnoSpotlightTurno | null>(null);
+
+  useEffect(() => {
+    initScreenSpeechVoices();
+  }, []);
 
   const triggerDigiturnoSpotlight = useCallback((dturno: DigiturnoLlamadoEvent, chimeKey: string) => {
     const rellamado = digiturnoSeenTurnoIdsRef.current.has(dturno.turno_id);
@@ -601,24 +639,10 @@ function PantallaViewInner({
     await resumeAudioContext(ctx);
     if ("speechSynthesis" in window) {
       window.speechSynthesis.resume();
+      initScreenSpeechVoices();
     }
     setAudioNeedsUnlock(false);
   }, []);
-
-  const scheduleHistoryOnlyDisplay = useCallback(
-    (callId: number) => {
-      if (historyDisplayTimerRef.current !== null) {
-        window.clearTimeout(historyDisplayTimerRef.current);
-      }
-      historyDisplayTimerRef.current = window.setTimeout(() => {
-        historyDisplayTimerRef.current = null;
-        if (processingRef.current || queueRef.current.length > 0) return;
-        setCurrentCall((prev) => (prev?.call_id === callId ? null : prev));
-        setMode((prev) => (prev === "calling" ? "waiting" : prev));
-      }, QUEUE_ITEM_DISPLAY_MS);
-    },
-    [],
-  );
 
   const runQueueProcessor = useCallback(() => {
     if (processorChainRef.current) return processorChainRef.current;
@@ -629,26 +653,8 @@ function PantallaViewInner({
     const chain = (async () => {
       let touchedPatientQueue = false;
       try {
-        while (queueRef.current.length > 0 || digiturnoQueueRef.current.length > 0) {
+        while (queueRef.current.length > 0) {
           if (runId !== processorRunIdRef.current) break;
-
-          if (queueRef.current.length === 0 && digiturnoQueueRef.current.length > 0) {
-            const dturno = digiturnoQueueRef.current.shift();
-            if (dturno) {
-              const chimeKey = digiturnoLlamadoEventKey(dturno);
-              if (lastDigiturnoChimeKeyRef.current !== chimeKey) {
-                lastDigiturnoChimeKeyRef.current = chimeKey;
-                triggerDigiturnoSpotlight(dturno, chimeKey);
-                if (displayingCallIdRef.current === null) {
-                  cancelPatientSpeech();
-                }
-                const ctx = getAudioContext();
-                await playDingDongAsync(ctx);
-              }
-              await sleep(QUEUE_ITEM_DISPLAY_MS);
-            }
-            continue;
-          }
 
           const ev = queueRef.current.shift();
           touchedPatientQueue = true;
@@ -661,15 +667,20 @@ function PantallaViewInner({
 
           if (ev.play_audio !== false) {
             const audioKey = medicalCallAudioKey(ev);
-            if (lastMedicalAudioKeyRef.current !== audioKey) {
-              lastMedicalAudioKeyRef.current = audioKey;
+            if (lastSpokenCallKeyRef.current !== audioKey) {
+              lastSpokenCallKeyRef.current = audioKey;
+              const speechSessionId = ++speechSessionIdRef.current;
               cancelPatientSpeech();
+              lastSpokenCallKeyRef.current = audioKey;
               const ctx = getAudioContext();
               await resumeAudioContext(ctx);
               await playDingDongAsync(ctx);
               if (runId !== processorRunIdRef.current) break;
               await sleep(600);
-              await speakPatientCallAsync(ev.paciente_nombre, ev.consultorio_numero);
+              await speakPatientCallAsync(ev.paciente_nombre, ev.consultorio_numero, {
+                dedupeKey: audioKey,
+                sessionId: speechSessionId,
+              });
             }
           }
 
@@ -687,12 +698,7 @@ function PantallaViewInner({
         processingRef.current = false;
         processorChainRef.current = null;
         syncQueueSize();
-        if (
-          runId === processorRunIdRef.current &&
-          queueRef.current.length === 0 &&
-          digiturnoQueueRef.current.length === 0 &&
-          touchedPatientQueue
-        ) {
+        if (runId === processorRunIdRef.current && queueRef.current.length === 0 && touchedPatientQueue) {
           returnToWaiting();
         }
       }
@@ -700,7 +706,7 @@ function PantallaViewInner({
 
     processorChainRef.current = chain;
     return chain;
-  }, [applyCurrentCall, returnToWaiting, triggerDigiturnoSpotlight]);
+  }, [applyCurrentCall, returnToWaiting]);
 
   const enqueueCall = useCallback(
     (ev: PatientCallEvent) => {
@@ -755,7 +761,7 @@ function PantallaViewInner({
     queueRef.current = [];
     seenIdsRef.current.clear();
     recentCallsMapRef.current.clear();
-    lastMedicalAudioKeyRef.current = null;
+    lastSpokenCallKeyRef.current = null;
     syncQueueSize();
     returnToWaiting();
   }, [returnToWaiting]);
@@ -768,7 +774,7 @@ function PantallaViewInner({
     queueRef.current = [];
     seenIdsRef.current.clear();
     recentCallsMapRef.current.clear();
-    lastMedicalAudioKeyRef.current = null;
+    lastSpokenCallKeyRef.current = null;
     displayingCallIdRef.current = null;
     syncQueueSize();
     if (historyDisplayTimerRef.current !== null) {
@@ -799,7 +805,7 @@ function PantallaViewInner({
     queueRef.current = [];
     seenIdsRef.current.clear();
     recentCallsMapRef.current.clear();
-    lastMedicalAudioKeyRef.current = null;
+    lastSpokenCallKeyRef.current = null;
     syncQueueSize();
     if (historyDisplayTimerRef.current !== null) {
       window.clearTimeout(historyDisplayTimerRef.current);
@@ -848,16 +854,19 @@ function PantallaViewInner({
       if (msg.type === "digiturno_llamado" && visualMode !== "LLAMADOR") {
         void refreshDigiturnoEstado();
         const chimeKey = digiturnoLlamadoEventKey(msg);
-        const duplicate = digiturnoQueueRef.current.some(
-          (e) => digiturnoLlamadoEventKey(e) === chimeKey,
-        );
-        if (!duplicate) {
-          digiturnoQueueRef.current.push(msg);
-          if (!processingRef.current) void runQueueProcessor();
+        if (digiturnoChimePendingKeysRef.current.has(chimeKey)) return;
+        digiturnoChimePendingKeysRef.current.add(chimeKey);
+        if (lastDigiturnoChimeKeyRef.current !== chimeKey) {
+          lastDigiturnoChimeKeyRef.current = chimeKey;
+          triggerDigiturnoSpotlight(msg, chimeKey);
+          enqueueDigiturnoChimeAsync();
         }
+        window.setTimeout(() => {
+          digiturnoChimePendingKeysRef.current.delete(chimeKey);
+        }, DIGITURNO_SPOTLIGHT_MS);
       }
     },
-    [refreshDigiturnoEstado, runQueueProcessor, visualMode],
+    [refreshDigiturnoEstado, triggerDigiturnoSpotlight, visualMode],
   );
 
   const { status, browserOnline } = useSalaWebSocket({
@@ -872,7 +881,7 @@ function PantallaViewInner({
   });
 
   const isMedicoCalling = visualMode !== "DIGITURNO" && mode === "calling" && Boolean(currentCall);
-  const showMedicoOverlay = isMedicoCalling && visualMode !== "DIGITURNO";
+  const showMedicoOverlay = isMedicoCalling;
   const panelShowsMedicoCalling = isMedicoCalling && !showMedicoOverlay;
   const connectionLost =
     !browserOnline || status === "connecting" || status === "reconnecting";
@@ -888,25 +897,27 @@ function PantallaViewInner({
     if (modo !== "LLAMADOR") void refreshDigiturnoEstado();
   };
 
-  const spotlightCompact = showMedicoOverlay && visualMode === "AMBOS";
   const showDigiturnoSpotlight = digiturnoSpotlight !== null && visualMode !== "LLAMADOR";
+  const hayPacienteLlamado = showMedicoOverlay && Boolean(currentCall);
+  const overlayDigiturnoTurno =
+    showDigiturnoSpotlight && !hayPacienteLlamado ? digiturnoSpotlight : null;
+  const sidebarDigiturnoTurno =
+    showDigiturnoSpotlight && hayPacienteLlamado && visualMode === "AMBOS" ? digiturnoSpotlight : null;
 
   const videoCardClass = isAmbos
     ? `${TV_CARD} flex w-full items-center justify-center overflow-hidden p-3 lg:col-span-7`
     : `${TV_CARD} flex h-full min-h-0 w-full items-center justify-center overflow-hidden p-2.5`;
 
+  const digiturnoStack = (title: string) => (
+    <div className={`flex min-h-0 flex-col px-6 py-4 ${TV_CARD}`}>
+      <DigiturnoTvPanel embedded animated estado={digiturnoEstado} title={title} maxUltimos={4} />
+    </div>
+  );
+
   const rightColumn =
     visualMode === "AMBOS" ? (
       <div className="grid h-full min-h-0 grid-rows-2 gap-5 self-stretch lg:col-span-5">
-        <div className={`flex min-h-0 flex-col px-6 py-4 ${TV_CARD}`}>
-          <DigiturnoTvPanel
-            embedded
-            animated
-            estado={digiturnoEstado}
-            title="Digiturno"
-            maxUltimos={4}
-          />
-        </div>
+        {digiturnoStack("Digiturno")}
         <div className={`flex min-h-0 flex-col px-6 py-4 ${TV_CARD}`}>
           <MedicoLivePanel
             embedded
@@ -918,15 +929,8 @@ function PantallaViewInner({
         </div>
       </div>
     ) : visualMode === "DIGITURNO" ? (
-      <div className={`flex h-full min-h-0 flex-col justify-between overflow-hidden p-6 ${TV_CARD}`}>
-        <DigiturnoTvPanel
-          embedded
-          animated
-          className="h-full"
-          estado={digiturnoEstado}
-          title="Digiturno · Facturación"
-          maxUltimos={4}
-        />
+      <div className="flex h-full min-h-0 flex-col justify-between overflow-hidden">
+        {digiturnoStack("Digiturno · Facturación")}
       </div>
     ) : (
       <div className={`flex h-full min-h-0 flex-col justify-between overflow-hidden p-6 ${TV_CARD}`}>
@@ -943,11 +947,15 @@ function PantallaViewInner({
 
   return (
     <div className="flex h-screen w-screen select-none flex-col overflow-hidden bg-[#F8FAFC]">
-      <header className="flex h-14 shrink-0 items-center justify-between px-8">
-        <BrandLogo className="h-8 w-auto object-contain" />
-        <div className="flex items-center gap-4 text-xs text-slate-500">
+      <header className="flex w-full shrink-0 items-center justify-between gap-4 px-6 pb-2 pt-4">
+        <BrandLogo className="h-10 w-auto shrink-0 object-contain" />
+        <div className="flex min-w-0 shrink-0 flex-nowrap items-center gap-3 text-xs text-slate-500">
           {connectionLost && (
-            <span className="flex items-center gap-1.5 text-amber-700" role="status" aria-live="polite">
+            <span
+              className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-amber-700"
+              role="status"
+              aria-live="polite"
+            >
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-500" />
               Reconectando…
             </span>
@@ -956,7 +964,7 @@ function PantallaViewInner({
             <button
               type="button"
               onClick={() => void unlockScreenAudio()}
-              className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100"
+              className="h-8 shrink-0 whitespace-nowrap rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-medium text-rose-700 hover:bg-rose-100"
             >
               Activar audio
             </button>
@@ -970,18 +978,19 @@ function PantallaViewInner({
         </div>
       </header>
 
-      {!showMedicoOverlay && <CentralStatusHeader sedeSala={sedeSala} llamandoAhora={llamandoAhora} />}
-
-      {queueSize > 0 && isMedicoCalling && visualMode !== "DIGITURNO" && !showMedicoOverlay && (
-        <div className="shrink-0 text-center text-xs text-rose-700">({queueSize} en cola)</div>
-      )}
-
       <main className="relative flex min-h-0 flex-1 flex-col">
-        {showMedicoOverlay ? (
-          <div className="hidden" aria-hidden>
-            {institutionalVideo}
-          </div>
-        ) : (
+        <div
+          className={`flex min-h-0 flex-1 flex-col transition-opacity duration-200 ease-out ${
+            hayPacienteLlamado
+              ? "pointer-events-none invisible opacity-0"
+              : "visible opacity-100"
+          }`}
+          aria-hidden={hayPacienteLlamado}
+        >
+          <CentralStatusHeader sedeSala={sedeSala} llamandoAhora={llamandoAhora} />
+          {queueSize > 0 && isMedicoCalling && (
+            <div className="shrink-0 text-center text-xs text-rose-700">({queueSize} en cola)</div>
+          )}
           <div className="flex min-h-0 flex-1 items-center justify-center px-8 pb-8">
             <div
               className={`mx-auto grid w-full gap-7 ${
@@ -990,27 +999,34 @@ function PantallaViewInner({
                   : "max-h-[430px] max-w-6xl items-center lg:grid-cols-2"
               }`}
             >
-              <div className={videoCardClass}>{institutionalVideo}</div>
+              <div className={videoCardClass}>
+                <WaitingInstitutionalVideo suspended={hayPacienteLlamado} />
+              </div>
               {rightColumn}
             </div>
           </div>
-        )}
+        </div>
 
-        <AnimatePresence>
-          {showMedicoOverlay && currentCall && (
+        <div
+          className={`absolute inset-0 z-10 flex min-h-0 flex-col bg-[#f8fafc] transition-opacity duration-200 ease-out ${
+            hayPacienteLlamado && currentCall
+              ? "visible opacity-100"
+              : "pointer-events-none invisible opacity-0"
+          }`}
+          aria-hidden={!hayPacienteLlamado}
+        >
+          {currentCall ? (
             <MedicoCallingScene
               visualMode={visualMode}
               currentCall={currentCall}
               digiturnoEstado={digiturnoEstado}
+              llamadoDigiturnoActivo={sidebarDigiturnoTurno}
             />
-          )}
-        </AnimatePresence>
+          ) : null}
+        </div>
       </main>
 
-      <DigiturnoTicketSpotlight
-        turno={showDigiturnoSpotlight ? digiturnoSpotlight : null}
-        compact={spotlightCompact}
-      />
+      <DigiturnoTicketSpotlight turno={overlayDigiturnoTurno} />
 
       {visualMode !== "DIGITURNO" && (
         <button
@@ -1041,22 +1057,35 @@ function ModoToolbar({
   onChangeSala: () => void;
   onLogout: () => void;
 }) {
+  const toolbarBtn =
+    "inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-xl border border-slate-200 bg-white/80 px-3 text-xs font-medium text-slate-600 transition-colors hover:border-slate-300 hover:bg-white hover:text-slate-900 sm:text-sm";
+
   return (
-    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
-      <select
-        className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 shadow-sm focus:outline-none focus:ring-2 focus:ring-rose-500/20"
+    <div className="flex shrink-0 items-center gap-3">
+      <CustomSelect
+        size="sm"
+        className="w-44 shrink-0"
         value={visualMode}
-        onChange={(e) => void onModo(e.target.value as ModoVisualizacion)}
         aria-label="Modo de visualización"
+        options={[
+          { value: "LLAMADOR", label: "Llamador" },
+          { value: "DIGITURNO", label: "Digiturno" },
+          { value: "AMBOS", label: "Ambos" },
+        ]}
+        onChange={(v) => void onModo(v as ModoVisualizacion)}
+      />
+      <button
+        type="button"
+        onClick={onChangeSala}
+        className={`${toolbarBtn} hover:border-rose-200 hover:text-rose-600`}
       >
-        <option value="LLAMADOR">Llamador</option>
-        <option value="DIGITURNO">Digiturno</option>
-        <option value="AMBOS">Ambos</option>
-      </select>
-      <button type="button" onClick={onChangeSala} className="shrink-0 underline transition-colors hover:text-rose-600">
         Cambiar sala
       </button>
-      <button type="button" onClick={onLogout} className="shrink-0 transition-colors hover:text-slate-800">
+      <button
+        type="button"
+        onClick={onLogout}
+        className={`${toolbarBtn} hover:border-rose-200 hover:text-rose-600`}
+      >
         Cerrar sesión
       </button>
     </div>

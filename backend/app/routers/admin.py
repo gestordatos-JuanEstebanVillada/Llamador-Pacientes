@@ -9,6 +9,7 @@ from app.auth.security import hash_password
 from app.database import get_db
 from app.models.entities import Consultorio, Llamada, Medico, Pantalla, Sede, Sala, Usuario
 from app.schemas.common import (
+    AdminAgendaHoyOut,
     AuditoriaListOut,
     AuditoriaRowOut,
     ConsultorioBase,
@@ -28,14 +29,16 @@ from app.schemas.common import (
     UsuarioOut,
     UsuarioUpdate,
 )
-from app.services.audit_query import list_auditoria
+from app.services.admin_agenda_service import build_admin_agenda_hoy
+from app.services.audit_query import list_auditoria, roles_for_context
 from app.services.audit_service import registrar_auditoria
 from app.services.presence_service import build_consultorios_en_vivo
 from app.services.usuario_admin_service import (
+    apply_usuario_create_fields,
     assert_username_available,
     build_usuario_out,
     build_usuarios_out,
-    medico_id_for_usuario_body,
+    find_usuario_by_username,
     normalize_username,
 )
 
@@ -447,15 +450,62 @@ async def create_usuario(
         body.medico_id or body.medico_nombre
     ):
         raise HTTPException(status_code=400, detail="Este rol no debe tener médico asociado")
-    medico_id = medico_id_for_usuario_body(db, body.rol, body.medico_nombre, body.medico_id)
+
+    existing = find_usuario_by_username(db, username_clean)
+    password_hash = hash_password(body.password)
+    activo_int = _bool_to_int(body.activo)
+
+    if existing is not None and existing.activo == 0:
+        apply_usuario_create_fields(
+            db,
+            existing,
+            username_clean=username_clean,
+            password_hash=password_hash,
+            rol=body.rol,
+            activo=activo_int,
+            medico_nombre=body.medico_nombre,
+            medico_id=body.medico_id,
+        )
+        if existing.rol == "MEDICO" and not existing.medico_id:
+            raise HTTPException(
+                status_code=400,
+                detail="Debes ingresar el nombre del médico para usuarios con rol MEDICO.",
+            )
+        db.flush()
+        await registrar_auditoria(
+            db,
+            actor,
+            "USUARIOS",
+            "REACTIVAR",
+            f"Se reactivó el usuario «{existing.username}» con rol {existing.rol} (id {existing.id})",
+        )
+        db.commit()
+        db.refresh(existing)
+        return build_usuario_out(db, existing)
+
     row = Usuario(
         username=username_clean,
-        password_hash=hash_password(body.password),
+        password_hash=password_hash,
         rol=body.rol,
-        medico_id=medico_id,
-        activo=_bool_to_int(body.activo),
+        medico_id=None,
+        activo=activo_int,
         fecha_creacion=datetime.utcnow(),
     )
+    apply_usuario_create_fields(
+        db,
+        row,
+        username_clean=username_clean,
+        password_hash=password_hash,
+        rol=body.rol,
+        activo=activo_int,
+        medico_nombre=body.medico_nombre,
+        medico_id=body.medico_id,
+    )
+    if row.rol == "MEDICO" and not row.medico_id:
+        raise HTTPException(
+            status_code=400,
+            detail="Debes ingresar el nombre del médico para usuarios con rol MEDICO.",
+        )
     db.add(row)
     db.flush()
     await registrar_auditoria(
@@ -528,13 +578,17 @@ def delete_usuario(usuario_id: int, db: Session = Depends(get_db), _=Depends(req
 @router.get("/usuarios-por-rol", response_model=list[UsuarioFiltroOut])
 def list_usuarios_por_rol(
     rol: str = Query(..., min_length=1),
+    contexto: str = Query("LLAMADOR", description="LLAMADOR o DIGITURNO"),
     db: Session = Depends(get_db),
     _=Depends(require_admin_panel),
 ):
-    allowed = {"ADMIN", "GESTOR", "MEDICO", "PANTALLA"}
+    ctx = contexto.strip().upper()
+    if ctx not in ("LLAMADOR", "DIGITURNO"):
+        raise HTTPException(status_code=400, detail="contexto debe ser LLAMADOR o DIGITURNO")
+    allowed = roles_for_context(ctx)  # type: ignore[arg-type]
     r = rol.upper()
     if r not in allowed:
-        raise HTTPException(status_code=400, detail="Rol no válido")
+        raise HTTPException(status_code=400, detail="Rol no válido para este contexto")
 
     rows = (
         db.query(Usuario)
@@ -572,22 +626,37 @@ def get_consultorios_en_vivo(
     return build_consultorios_en_vivo(db)
 
 
+@router.get("/ocupacion-vivo/agenda-hoy", response_model=AdminAgendaHoyOut)
+def get_ocupacion_vivo_agenda_hoy(
+    usuario: str = Query(..., min_length=1, description="Usuario del médico conectado"),
+    consultorio_id: int | None = Query(None, ge=1),
+    db: Session = Depends(get_db),
+    _=Depends(require_admin_panel),
+):
+    """Agenda del día (SIIDE/CNCIT) + cruce con llamadas del Llamador. Solo lectura; rol Admin."""
+    return build_admin_agenda_hoy(db, usuario, consultorio_id)
+
+
 @router.get("/auditoria", response_model=AuditoriaListOut)
 def get_auditoria(
     db: Session = Depends(get_db),
     _=Depends(require_admin_panel),
-    rol: str | None = Query(None, description="ADMIN, GESTOR, MEDICO o PANTALLA"),
+    contexto: str = Query("LLAMADOR", description="LLAMADOR o DIGITURNO"),
+    rol: str | None = Query(None),
     usuario_id: int | None = Query(None, ge=1),
     fecha_inicio: date | None = Query(None),
     fecha_fin: date | None = Query(None),
     page: int = Query(1, ge=1),
     limit: int = Query(25, ge=1, le=100),
 ):
+    ctx = contexto.strip().upper()
+    if ctx not in ("LLAMADOR", "DIGITURNO"):
+        raise HTTPException(status_code=400, detail="contexto debe ser LLAMADOR o DIGITURNO")
+    allowed_roles = roles_for_context(ctx)  # type: ignore[arg-type]
     if rol:
-        allowed = {"ADMIN", "GESTOR", "MEDICO", "PANTALLA"}
         r = rol.upper()
-        if r not in allowed:
-            raise HTTPException(status_code=400, detail="Rol de filtro no válido")
+        if r not in allowed_roles:
+            raise HTTPException(status_code=400, detail="Rol de filtro no válido para este contexto")
     if usuario_id is not None:
         exists = db.query(Usuario.id).filter(Usuario.id == usuario_id, Usuario.activo == 1).first()
         if not exists:
@@ -597,6 +666,7 @@ def get_auditoria(
 
     result = list_auditoria(
         db,
+        contexto=ctx,  # type: ignore[arg-type]
         rol=rol.upper() if rol else None,
         usuario_id=usuario_id,
         fecha_inicio=fecha_inicio,

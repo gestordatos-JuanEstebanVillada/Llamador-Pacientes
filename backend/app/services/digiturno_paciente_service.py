@@ -15,6 +15,9 @@ SELECT
     c.citest AS estado_cita,
     TRIM(c.citmed) AS codigo_medico,
     TRIM(c.citesp) AS codigo_especialidad,
+    TRIM(m.mednom) AS medico_nombre,
+    TRIM(e.espnom) AS especialidad_nombre,
+    TRIM(TO_CHAR(c.citres)) AS citres,
     TRIM(p.pactid) AS tipo_documento,
     TRIM(REGEXP_REPLACE(
         COALESCE(p.pacnom, '') || ' ' ||
@@ -26,6 +29,8 @@ SELECT
     TRIM(p.pacsex) AS sexo
 FROM cncit c
 LEFT JOIN abpac p ON TRIM(c.citcar) = TRIM(p.pacide)
+LEFT JOIN inmed m ON TRIM(TO_CHAR(c.citmed)) = TRIM(TO_CHAR(m.medcod))
+LEFT JOIN inesp e ON TRIM(TO_CHAR(c.citesp)) = TRIM(TO_CHAR(e.espcod))
 WHERE (
         TRIM(c.citcar) = :cedula
      OR REPLACE(TRIM(TO_CHAR(c.citcar)), ' ', '') = :cedula
@@ -69,6 +74,7 @@ def consultar_paciente_por_cedula(db: Session, cedula: str) -> dict:
     nombre: str | None = None
     tipo_documento: str | None = None
     sexo: str | None = None
+    eps: str | None = None
 
     for row in rows:
         nom = (row.get("nombre_paciente") or "").strip() or None
@@ -85,7 +91,12 @@ def consultar_paciente_por_cedula(db: Session, cedula: str) -> dict:
 
         medico = (row.get("codigo_medico") or "").strip() or None
         especialidad = (row.get("codigo_especialidad") or "").strip() or None
+        medico_nombre = (row.get("medico_nombre") or "").strip() or None
+        especialidad_nombre = (row.get("especialidad_nombre") or "").strip() or None
         estado = (row.get("estado_cita") or "").strip() or None
+        citres = (row.get("citres") or "").strip() or None
+        if citres and not eps:
+            eps = citres
 
         citas.append(
             {
@@ -93,6 +104,9 @@ def consultar_paciente_por_cedula(db: Session, cedula: str) -> dict:
                 "estado": estado,
                 "medico": medico,
                 "especialidad": especialidad,
+                "medico_nombre": medico_nombre,
+                "especialidad_nombre": especialidad_nombre,
+                "citres": citres,
                 "fecha": (row.get("fecha_cita") or "").strip(),
                 "servicio": especialidad,
             }
@@ -106,6 +120,7 @@ def consultar_paciente_por_cedula(db: Session, cedula: str) -> dict:
         "paciente_nombre": nombre,
         "nombre_completo": nombre,
         "sexo": sexo,
+        "eps": eps,
         "citas": citas,
         "tiene_cita_hoy": encontrado,
         "detalle_cita": citas[0] if citas else None,

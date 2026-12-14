@@ -5,6 +5,7 @@ import toast from "react-hot-toast";
 import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 import { AdminAuditoria } from "../components/admin/AdminAuditoria";
+import { AdminLoader } from "../components/admin/AdminLoader";
 import { ConsultoriosEnVivoPanel } from "../components/admin/ConsultoriosEnVivoPanel";
 import { AdminDashboard } from "../components/admin/AdminDashboard";
 import { AdminSidebar } from "../components/admin/AdminSidebar";
@@ -14,6 +15,7 @@ import {
   saveAdminPanelModule,
   type AdminPanelModule,
 } from "../constants/storage";
+import { CustomSelect } from "../components/ui/CustomSelect";
 import { Modal } from "../components/admin/Modal";
 import { SectionVisibilitySwitch } from "../components/admin/SectionVisibilitySwitch";
 import { ToggleSwitch } from "../components/admin/ToggleSwitch";
@@ -41,10 +43,12 @@ export default function AdminPage() {
   const [usuarios, setUsuarios] = useState<Usuario[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [medicosEnVivo, setMedicosEnVivo] = useState(0);
+  const [bootstrapping, setBootstrapping] = useState(true);
 
   const reload = useCallback(async () => {
     if (!token) return;
     setError(null);
+    setBootstrapping(true);
     try {
       const [se, sa, co, pa, me, us] = await Promise.all([
         api.admin.listSedes(token),
@@ -62,6 +66,8 @@ export default function AdminPage() {
       setUsuarios(us as Usuario[]);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Error cargando datos");
+    } finally {
+      setBootstrapping(false);
     }
   }, [token]);
 
@@ -105,6 +111,51 @@ export default function AdminPage() {
 
   const isAdmin = rol === "ADMIN";
 
+  const bootstrapLoader = (() => {
+    const p = location.pathname;
+    if (p.includes("/sedes")) {
+      return (
+        <AdminLoader
+          mensaje={
+            p.includes("/digiturno")
+              ? "Cargando estructura clínica..."
+              : "Cargando sedes..."
+          }
+        />
+      );
+    }
+    if (p.includes("/salas")) {
+      return <AdminLoader mensaje="Cargando salas y pisos..." />;
+    }
+    if (p.includes("/consultorios")) {
+      return <AdminLoader mensaje="Cargando consultorios..." />;
+    }
+    if (p.includes("/pantallas")) {
+      return <AdminLoader mensaje="Cargando pantallas configuradas..." />;
+    }
+    if (p.includes("/usuarios")) {
+      return (
+        <AdminLoader
+          mensaje={
+            p.includes("/digiturno")
+              ? "Cargando usuarios de Digiturno..."
+              : "Cargando usuarios del sistema..."
+          }
+        />
+      );
+    }
+    if (p.startsWith("/admin/digiturno")) {
+      return <AdminLoader mensaje="Cargando módulo Digiturno..." />;
+    }
+    return <AdminLoader mensaje="Cargando información..." />;
+  })();
+
+  const skipBootstrapLoader =
+    location.pathname.includes("/dashboard") ||
+    location.pathname.includes("/auditoria") ||
+    location.pathname.includes("/ocupacion-vivo") ||
+    location.pathname.includes("/digiturno/trazabilidad");
+
   const handleModuleChange = (module: AdminPanelModule) => {
     saveAdminPanelModule(module);
     setAdminModule(module);
@@ -118,11 +169,15 @@ export default function AdminPage() {
         onModuleChange={handleModuleChange}
         onLogout={logout}
         medicosEnVivo={medicosEnVivo}
+        isAdmin={isAdmin}
       />
 
       <main className="flex-1 h-full min-w-0 overflow-y-auto p-6 bg-slate-50">
         {error && <p className="mb-4 text-red-600 text-sm">{error}</p>}
 
+        {bootstrapping && !skipBootstrapLoader ? (
+          bootstrapLoader
+        ) : (
         <Routes>
           <Route path="/" element={<Navigate to="dashboard" replace />} />
           <Route
@@ -192,12 +247,41 @@ export default function AdminPage() {
             }
           />
           <Route
+            path="digiturno/sedes"
+            element={
+              isAdmin ? (
+                <CrudSedes token={token!} sedes={sedes} onSaved={reload} canEditDelete={isAdmin} />
+              ) : (
+                <Navigate to="/admin/digiturno/estadisticas" replace />
+              )
+            }
+          />
+          <Route
+            path="digiturno/salas"
+            element={
+              isAdmin ? (
+                <CrudSalas token={token!} sedes={sedes} salas={salas} onSaved={reload} canEditDelete={isAdmin} />
+              ) : (
+                <Navigate to="/admin/digiturno/estadisticas" replace />
+              )
+            }
+          />
+          <Route
+            path="digiturno/auditoria"
+            element={token ? <AdminAuditoria token={token} contexto="DIGITURNO" /> : null}
+          />
+          <Route
             path="digiturno/*"
             element={
-              token ? <DigiturnoAdminRoutes token={token} sedes={sedes} salas={salas} /> : <Navigate to="/login" replace />
+              token ? (
+                <DigiturnoAdminRoutes token={token} sedes={sedes} salas={salas} isAdmin={isAdmin} />
+              ) : (
+                <Navigate to="/login" replace />
+              )
             }
           />
         </Routes>
+        )}
       </main>
     </div>
   );
@@ -296,17 +380,18 @@ function AdminSearchInput({
       <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden />
       <input
         id={id}
-        type="search"
+        type="text"
+        autoComplete="off"
         className={filterInputClass()}
         placeholder={placeholder}
         value={value}
         onChange={(e) => onChange(e.target.value)}
       />
-      {value.trim() !== "" && (
+      {value.length > 0 && (
         <button
           type="button"
           onClick={() => onChange("")}
-          className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+          className="search-clear-btn"
           aria-label="Limpiar búsqueda"
         >
           <X className="h-4 w-4" aria-hidden />
@@ -777,19 +862,16 @@ function CrudSalas({
       >
         <FieldLabel>
           Sede
-          <select
-            className={inputClass()}
+          <CustomSelect
+            className="mt-1"
             value={sedeId}
-            onChange={(e) => setSedeId(Number(e.target.value))}
-            required
-          >
-            <option value="">Sede...</option>
-            {sedes.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.nombre}
-              </option>
-            ))}
-          </select>
+            placeholder="Sede..."
+            options={[
+              { value: "", label: "Sede...", disabled: true },
+              ...sedes.map((s) => ({ value: s.id, label: s.nombre })),
+            ]}
+            onChange={(v) => setSedeId(Number(v))}
+          />
         </FieldLabel>
         <FieldLabel>
           Nombre
@@ -805,18 +887,13 @@ function CrudSalas({
       <Modal open={!!edit} title="Editar sala" onClose={() => setEdit(null)} onSubmit={onUpdate} saving={saving}>
         <FieldLabel>
           Sede
-          <select
-            className={inputClass()}
+          <CustomSelect
+            className="mt-1"
             value={editSedeId}
-            onChange={(e) => setEditSedeId(Number(e.target.value))}
-            required
-          >
-            {sedes.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.nombre}
-              </option>
-            ))}
-          </select>
+            placeholder="Sede..."
+            options={sedes.map((s) => ({ value: s.id, label: s.nombre }))}
+            onChange={(v) => setEditSedeId(Number(v))}
+          />
         </FieldLabel>
         <FieldLabel>
           Nombre
@@ -1013,36 +1090,30 @@ function CrudConsultorios({
       >
         <FieldLabel>
           Sede
-          <select
-            className={inputClass()}
+          <CustomSelect
+            className="mt-1"
             value={sedeId}
-            onChange={(e) => onCreateSedeChange(e.target.value ? Number(e.target.value) : "")}
-            required
-          >
-            <option value="">Sede...</option>
-            {sedes.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.nombre}
-              </option>
-            ))}
-          </select>
+            placeholder="Sede..."
+            options={[
+              { value: "", label: "Sede..." },
+              ...sedes.map((s) => ({ value: s.id, label: s.nombre })),
+            ]}
+            onChange={(v) => onCreateSedeChange(v === "" ? "" : Number(v))}
+          />
         </FieldLabel>
         <FieldLabel>
           Sala / Piso
-          <select
-            className={inputClass()}
+          <CustomSelect
+            className="mt-1"
             value={salaId}
-            onChange={(e) => setSalaId(e.target.value ? Number(e.target.value) : "")}
-            required
             disabled={sedeId === ""}
-          >
-            <option value="">Sala...</option>
-            {salasForSede(sedeId).map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.nombre}
-              </option>
-            ))}
-          </select>
+            placeholder="Sala..."
+            options={[
+              { value: "", label: "Sala..." },
+              ...salasForSede(sedeId).map((s) => ({ value: s.id, label: s.nombre })),
+            ]}
+            onChange={(v) => setSalaId(v === "" ? "" : Number(v))}
+          />
         </FieldLabel>
         <FieldLabel>
           Número visible
@@ -1061,36 +1132,30 @@ function CrudConsultorios({
       <Modal open={!!edit} title="Editar consultorio" onClose={() => setEdit(null)} onSubmit={onUpdate} saving={saving}>
         <FieldLabel>
           Sede
-          <select
-            className={inputClass()}
+          <CustomSelect
+            className="mt-1"
             value={editSedeId}
-            onChange={(e) => onEditSedeChange(e.target.value ? Number(e.target.value) : "")}
-            required
-          >
-            <option value="">Sede...</option>
-            {sedes.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.nombre}
-              </option>
-            ))}
-          </select>
+            placeholder="Sede..."
+            options={[
+              { value: "", label: "Sede..." },
+              ...sedes.map((s) => ({ value: s.id, label: s.nombre })),
+            ]}
+            onChange={(v) => onEditSedeChange(v === "" ? "" : Number(v))}
+          />
         </FieldLabel>
         <FieldLabel>
           Sala / Piso
-          <select
-            className={inputClass()}
+          <CustomSelect
+            className="mt-1"
             value={editSalaId}
-            onChange={(e) => setEditSalaId(e.target.value ? Number(e.target.value) : "")}
-            required
             disabled={editSedeId === ""}
-          >
-            <option value="">Sala...</option>
-            {salasForSede(editSedeId).map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.nombre}
-              </option>
-            ))}
-          </select>
+            placeholder="Sala..."
+            options={[
+              { value: "", label: "Sala..." },
+              ...salasForSede(editSedeId).map((s) => ({ value: s.id, label: s.nombre })),
+            ]}
+            onChange={(v) => setEditSalaId(v === "" ? "" : Number(v))}
+          />
         </FieldLabel>
         <FieldLabel>
           Número visible
@@ -1374,6 +1439,23 @@ function CrudUsuarios({
     return [...new Set([...moduleRoles, ...fromData])].sort((a, b) => a.localeCompare(b));
   }, [usuariosModulo, moduleRoles]);
 
+  const usuarioFormRoleOptions = useMemo(() => {
+    if (variant === "llamador") {
+      return [
+        { value: "MEDICO", label: "MEDICO" },
+        { value: "PANTALLA", label: "PANTALLA (Compartido)" },
+        { value: "GESTOR", label: "GESTOR" },
+        { value: "ADMIN", label: "ADMIN (Compartido)" },
+      ];
+    }
+    return [
+      { value: "RECEPCION", label: "RECEPCION" },
+      { value: "FACTURACION", label: "FACTURACION" },
+      { value: "ADMIN", label: "ADMIN (Compartido)" },
+      { value: "PANTALLA", label: "PANTALLA (Compartido)" },
+    ];
+  }, [variant]);
+
   const filtersActive = searchQuery.trim() !== "" || selectedRole !== "";
 
   const filteredUsuarios = useMemo(() => {
@@ -1445,19 +1527,17 @@ function CrudUsuarios({
             placeholder="Buscar por usuario, médico o IDEMED..."
           />
         </div>
-        <select
-          className={`${filterInputClass()} w-full shrink-0 pl-3 pr-8 sm:w-52`}
+        <CustomSelect
+          className="w-full shrink-0 sm:w-52"
           value={selectedRole}
-          onChange={(e) => setSelectedRole(e.target.value)}
+          placeholder="Todos los roles"
           aria-label="Filtrar por rol"
-        >
-          <option value="">Todos los roles</option>
-          {roleOptions.map((r) => (
-            <option key={r} value={r}>
-              {formatRolLabel(r)}
-            </option>
-          ))}
-        </select>
+          options={[
+            { value: "", label: "Todos los roles" },
+            ...roleOptions.map((r) => ({ value: r, label: formatRolLabel(r) })),
+          ]}
+          onChange={(v) => setSelectedRole(String(v))}
+        />
         {filtersActive && (
           <button
             type="button"
@@ -1516,31 +1596,16 @@ function CrudUsuarios({
         </FieldLabel>
         <FieldLabel>
           Rol
-          <select
-            className={inputClass()}
+          <CustomSelect
+            className="mt-1"
             value={rol}
-            onChange={(e) => {
-              const next = e.target.value as UsuarioRol;
+            options={usuarioFormRoleOptions}
+            onChange={(v) => {
+              const next = String(v) as UsuarioRol;
               setRol(next);
               if (next !== "MEDICO") setMedicoNombre("");
             }}
-          >
-            {variant === "llamador" ? (
-              <>
-                <option value="MEDICO">MEDICO</option>
-                <option value="PANTALLA">PANTALLA (Compartido)</option>
-                <option value="GESTOR">GESTOR</option>
-                <option value="ADMIN">ADMIN (Compartido)</option>
-              </>
-            ) : (
-              <>
-                <option value="RECEPCION">RECEPCION</option>
-                <option value="FACTURACION">FACTURACION</option>
-                <option value="ADMIN">ADMIN (Compartido)</option>
-                <option value="PANTALLA">PANTALLA (Compartido)</option>
-              </>
-            )}
-          </select>
+          />
         </FieldLabel>
         {rol === "MEDICO" && (
           <FieldLabel>
@@ -1567,31 +1632,16 @@ function CrudUsuarios({
         </FieldLabel>
         <FieldLabel>
           Rol
-          <select
-            className={inputClass()}
+          <CustomSelect
+            className="mt-1"
             value={editRol}
-            onChange={(e) => {
-              const next = e.target.value as UsuarioRol;
+            options={usuarioFormRoleOptions}
+            onChange={(v) => {
+              const next = String(v) as UsuarioRol;
               setEditRol(next);
               if (next !== "MEDICO") setEditMedicoNombre("");
             }}
-          >
-            {variant === "llamador" ? (
-              <>
-                <option value="MEDICO">MEDICO</option>
-                <option value="PANTALLA">PANTALLA (Compartido)</option>
-                <option value="GESTOR">GESTOR</option>
-                <option value="ADMIN">ADMIN (Compartido)</option>
-              </>
-            ) : (
-              <>
-                <option value="RECEPCION">RECEPCION</option>
-                <option value="FACTURACION">FACTURACION</option>
-                <option value="ADMIN">ADMIN (Compartido)</option>
-                <option value="PANTALLA">PANTALLA (Compartido)</option>
-              </>
-            )}
-          </select>
+          />
         </FieldLabel>
         {editRol === "MEDICO" && (
           <FieldLabel>

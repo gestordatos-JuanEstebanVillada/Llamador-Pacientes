@@ -1,14 +1,27 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { AdminLoader } from "./AdminLoader";
+import { CustomSelect } from "../ui/CustomSelect";
 import { api } from "../../lib/api";
-import type { AuditoriaList, Rol, UsuarioFiltroOption } from "../../types";
+import type { AuditoriaList, UsuarioFiltroOption } from "../../types";
 
-const ROL_FILTER_OPTIONS: { value: string; label: string }[] = [
+export type AuditoriaContexto = "LLAMADOR" | "DIGITURNO";
+
+const ROL_OPTIONS_LLAMADOR: { value: string; label: string }[] = [
   { value: "", label: "Todos los roles" },
   { value: "ADMIN", label: "Admin" },
   { value: "GESTOR", label: "Gestor" },
   { value: "MEDICO", label: "Médico" },
   { value: "PANTALLA", label: "Pantalla" },
+];
+
+const ROL_OPTIONS_DIGITURNO: { value: string; label: string }[] = [
+  { value: "", label: "Todos los roles" },
+  { value: "ADMIN", label: "Admin" },
+  { value: "GESTOR", label: "Gestor" },
+  { value: "PANTALLA", label: "Pantalla" },
+  { value: "RECEPCION", label: "Recepción" },
+  { value: "FACTURACION", label: "Facturación" },
 ];
 
 type AppliedFilters = {
@@ -46,6 +59,8 @@ function rolLabel(rol: string): string {
     GESTOR: "Gestor",
     MEDICO: "Médico",
     PANTALLA: "Pantalla",
+    RECEPCION: "Recepción",
+    FACTURACION: "Facturación",
     SISTEMA: "Sistema",
   };
   return map[rol] ?? rol;
@@ -53,9 +68,10 @@ function rolLabel(rol: string): string {
 
 interface AdminAuditoriaProps {
   token: string;
+  contexto?: AuditoriaContexto;
 }
 
-export function AdminAuditoria({ token }: AdminAuditoriaProps) {
+export function AdminAuditoria({ token, contexto = "LLAMADOR" }: AdminAuditoriaProps) {
   const [rolFilter, setRolFilter] = useState("");
   const [usuarioFiltro, setUsuarioFiltro] = useState("");
   const [usuariosOpcion, setUsuariosOpcion] = useState<UsuarioFiltroOption[]>([]);
@@ -68,6 +84,23 @@ export function AdminAuditoria({ token }: AdminAuditoriaProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const rolOptions = useMemo(
+    () => (contexto === "DIGITURNO" ? ROL_OPTIONS_DIGITURNO : ROL_OPTIONS_LLAMADOR),
+    [contexto],
+  );
+
+  useEffect(() => {
+    setRolFilter("");
+    setUsuarioFiltro("");
+    setUsuariosOpcion([]);
+    setFechaInicio("");
+    setFechaFin("");
+    setApplied(EMPTY_APPLIED);
+    setPage(1);
+    setData(null);
+    setError(null);
+  }, [contexto]);
+
   useEffect(() => {
     if (!rolFilter) {
       setUsuariosOpcion([]);
@@ -79,7 +112,7 @@ export function AdminAuditoria({ token }: AdminAuditoriaProps) {
     setLoadingUsuarios(true);
     setUsuarioFiltro("");
     void api.admin
-      .listUsuariosPorRol(token, rolFilter)
+      .listUsuariosPorRol(token, rolFilter, contexto)
       .then((list) => {
         if (!cancelled) setUsuariosOpcion(list);
       })
@@ -93,16 +126,17 @@ export function AdminAuditoria({ token }: AdminAuditoriaProps) {
     return () => {
       cancelled = true;
     };
-  }, [token, rolFilter]);
+  }, [token, rolFilter, contexto]);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const res = await api.admin.listAuditoria(token, {
+        contexto,
         page,
         limit: 25,
-        rol: (applied.rol as Rol | "") || undefined,
+        rol: applied.rol || undefined,
         usuarioId: applied.usuarioId ?? undefined,
         fechaInicio: applied.fechaInicio || undefined,
         fechaFin: applied.fechaFin || undefined,
@@ -114,7 +148,7 @@ export function AdminAuditoria({ token }: AdminAuditoriaProps) {
     } finally {
       setLoading(false);
     }
-  }, [token, page, applied]);
+  }, [token, page, applied, contexto]);
 
   useEffect(() => {
     void load();
@@ -142,12 +176,26 @@ export function AdminAuditoria({ token }: AdminAuditoriaProps) {
 
   const usuarioSelectDisabled = !rolFilter;
 
+  const usuarioOptions = useMemo(() => {
+    const emptyLabel = usuarioSelectDisabled
+      ? "Seleccione un rol primero"
+      : loadingUsuarios
+        ? "Cargando usuarios…"
+        : "Todos los usuarios del rol";
+    return [
+      { value: "", label: emptyLabel },
+      ...usuariosOpcion.map((u) => ({ value: u.id, label: u.nombre })),
+    ];
+  }, [usuarioSelectDisabled, loadingUsuarios, usuariosOpcion]);
+
   return (
     <div className="space-y-6">
       <div>
         <h2 className="text-2xl font-semibold text-slate-800">Auditoría</h2>
         <p className="mt-1 text-sm text-slate-500">
-          Registro de inicios de sesión, altas en administración y llamadas a pacientes.
+          {contexto === "DIGITURNO"
+            ? "Actividad de Digiturno: recepción, facturación, configuración y operación de cola."
+            : "Actividad del Llamador: administración clínica, médicos, pantallas y llamadas."}
         </p>
       </div>
 
@@ -155,39 +203,24 @@ export function AdminAuditoria({ token }: AdminAuditoriaProps) {
         <div className="flex flex-col gap-4 lg:flex-row lg:flex-wrap lg:items-end">
           <label className="flex flex-col gap-1 text-sm text-slate-600">
             Rol
-            <select
+            <CustomSelect
+              className="min-w-[180px]"
+              options={rolOptions}
               value={rolFilter}
-              onChange={(e) => setRolFilter(e.target.value)}
-              className="rounded-lg border border-gray-200 px-3 py-2 text-slate-800 min-w-[180px]"
-            >
-              {ROL_FILTER_OPTIONS.map((o) => (
-                <option key={o.value || "all"} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
+              onChange={(v) => setRolFilter(String(v))}
+              placeholder="Todos los roles"
+            />
           </label>
           <label className="flex flex-col gap-1 text-sm text-slate-600">
             Usuario
-            <select
+            <CustomSelect
+              className="min-w-[220px]"
+              options={usuarioOptions}
               value={usuarioFiltro}
               disabled={usuarioSelectDisabled}
-              onChange={(e) => setUsuarioFiltro(e.target.value)}
-              className="rounded-lg border border-gray-200 px-3 py-2 text-slate-800 min-w-[220px] disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
-            >
-              <option value="">
-                {usuarioSelectDisabled
-                  ? "Seleccione un rol primero"
-                  : loadingUsuarios
-                    ? "Cargando usuarios…"
-                    : "Todos los usuarios del rol"}
-              </option>
-              {usuariosOpcion.map((u) => (
-                <option key={u.id} value={String(u.id)}>
-                  {u.nombre}
-                </option>
-              ))}
-            </select>
+              onChange={(v) => setUsuarioFiltro(v === "" ? "" : String(v))}
+              placeholder="Seleccione un rol primero"
+            />
           </label>
           <label className="flex flex-col gap-1 text-sm text-slate-600">
             Fecha inicio
@@ -227,7 +260,15 @@ export function AdminAuditoria({ token }: AdminAuditoriaProps) {
       </div>
 
       {error && <p className="text-sm text-red-600">{error}</p>}
-      {loading && !data && <p className="text-sm text-slate-500">Cargando…</p>}
+      {loading && !data && (
+        <AdminLoader
+          mensaje={
+            contexto === "DIGITURNO"
+              ? "Cargando auditoría de Digiturno..."
+              : "Cargando registros de auditoría..."
+          }
+        />
+      )}
 
       {data && (
         <>

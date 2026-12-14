@@ -8,6 +8,12 @@ from sqlalchemy import func, or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
+from app.services.digiturno_ventanilla_kind import (
+    PuestoKind,
+    assert_puesto_kind,
+    is_facturacion_numero,
+    is_recepcion_numero,
+)
 from app.models.entities import (
     DigiturnoLetraAtencion,
     DigiturnoPrioridad,
@@ -21,9 +27,48 @@ from app.models.entities import (
 )
 from app.services.agenda_service import today_bogota
 from app.services.audit_service import now_bogota
+from app.services.digiturno_facturacion_conexion_service import (
+    assert_puede_tomar_nueva_ficha,
+    cerrar_pausa_abierta,
+    cerrar_pausas_usuario,
+    ventanilla_esta_pausada,
+)
 from app.utils.timezone import naive_bogota_to_aware
 
 _ESTADOS_TURNO_ACTIVO_VENTANILLA = ("LLAMADO_FACTURACION", "EN_ATENCION_FACTURACION")
+
+_ESTADO_ALIASES: dict[str, str] = {
+    "LLAMADO": "LLAMADO_FACTURACION",
+    "EN_ATENCION": "EN_ATENCION_FACTURACION",
+    "EN_ESPERA": "EN_ESPERA_FACTURACION",
+}
+
+
+def _estado_norm(estado: str | None) -> str:
+    if not estado:
+        return ""
+    return estado.strip().upper()
+
+
+def _estado_canon(estado: str | None) -> str:
+    n = _estado_norm(estado)
+    return _ESTADO_ALIASES.get(n, n)
+
+
+def _es_llamado_facturacion(estado: str | None) -> bool:
+    return _estado_canon(estado) == "LLAMADO_FACTURACION"
+
+
+def _es_en_atencion_facturacion(estado: str | None) -> bool:
+    return _estado_canon(estado) == "EN_ATENCION_FACTURACION"
+
+
+def _es_en_espera_facturacion(estado: str | None) -> bool:
+    return _estado_canon(estado) == "EN_ESPERA_FACTURACION"
+
+
+def _es_turno_activo_ventanilla_facturacion(estado: str | None) -> bool:
+    return _estado_canon(estado) in _ESTADOS_TURNO_ACTIVO_VENTANILLA
 
 
 class TurnoActivoEnVentanillaError(Exception):
@@ -36,19 +81,20 @@ class TurnoActivoEnVentanillaError(Exception):
 
 def _turno_activo_en_ventanilla(db: Session, ventanilla_id: int) -> DigiturnoTurno | None:
     fecha_op = fecha_operacion_hoy()
-    row = (
+    rows = (
         db.query(DigiturnoTurno)
         .filter(
             DigiturnoTurno.ventanilla_id == ventanilla_id,
             DigiturnoTurno.fecha_operacion == fecha_op,
-            DigiturnoTurno.estado.in_(_ESTADOS_TURNO_ACTIVO_VENTANILLA),
         )
         .order_by(DigiturnoTurno.id.desc())
-        .first()
+        .limit(32)
+        .all()
     )
-    if not row:
-        return None
-    return _load_turno(db, row.id)
+    for row in rows:
+        if _es_turno_activo_ventanilla_facturacion(row.estado):
+            return _load_turno(db, row.id)
+    return None
 
 
 def get_turno_activo_ventanilla(db: Session, ventanilla_id: int) -> DigiturnoTurno | None:
@@ -63,18 +109,13 @@ def liberar_turnos_atrapados_ventanilla(
 ) -> list[DigiturnoTurno]:
     """Pasa turnos atrapados a ESPERA_MEDICO con marcas de tiempo completadas."""
     fecha_op = fecha_operacion_hoy()
-    q = (
-        db.query(DigiturnoTurno)
-        .filter(
-            DigiturnoTurno.ventanilla_id == ventanilla_id,
-            DigiturnoTurno.fecha_operacion == fecha_op,
-            DigiturnoTurno.estado.in_(_ESTADOS_TURNO_ACTIVO_VENTANILLA),
-        )
-        .order_by(DigiturnoTurno.id.desc())
+    q = db.query(DigiturnoTurno).filter(
+        DigiturnoTurno.ventanilla_id == ventanilla_id,
+        DigiturnoTurno.fecha_operacion == fecha_op,
     )
     if turno_id is not None:
         q = q.filter(DigiturnoTurno.id == turno_id)
-    rows = q.all()
+    rows = [r for r in q.order_by(DigiturnoTurno.id.desc()).all() if _es_turno_activo_ventanilla_facturacion(r.estado)]
     if not rows:
         return []
     now = now_bogota()
@@ -152,7 +193,7 @@ def turno_to_dict(turno: DigiturnoTurno, *, now: datetime | None = None) -> dict
         "paciente_cedula": turno.paciente_cedula,
         "paciente_nombre": turno.paciente_nombre,
         "ventanilla_id": turno.ventanilla_id,
-        "estado": turno.estado,
+        "estado": _estado_canon(turno.estado),
         "fecha_recepcion": naive_bogota_to_aware(turno.fecha_recepcion),
         "fecha_llamado_fact": (
             naive_bogota_to_aware(turno.fecha_llamado_fact) if turno.fecha_llamado_fact else None
@@ -411,6 +452,7 @@ def list_ventanillas(
         q = q.filter(Sala.sede_id == sede_id)
     if solo_activas:
         q = q.filter(DigiturnoVentanilla.activo == 1)
+    q = q.filter(~func.upper(func.trim(DigiturnoVentanilla.numero)).like("REC:%"))
     q = q.order_by(DigiturnoVentanilla.sala_id, DigiturnoVentanilla.numero)
     out = []
     for vent, username in q.all():
@@ -439,6 +481,8 @@ def create_ventanilla(
     )
     if not sala_ok:
         raise ValueError("La sala no existe, está inactiva o pertenece a una sede inactiva")
+    if not is_facturacion_numero(numero):
+        raise ValueError("Use el módulo de recepción para puestos REC:")
     row = DigiturnoVentanilla(
         sala_id=sala_id,
         numero=numero.strip(),
@@ -464,6 +508,8 @@ def update_ventanilla(
     row = db.query(DigiturnoVentanilla).filter(DigiturnoVentanilla.id == row_id).first()
     if not row:
         return None
+    if is_recepcion_numero(row.numero):
+        raise ValueError("Este registro es un puesto de recepción; edítelo desde Admin → Recepción.")
 
     target_sala_id = sala_id if sala_id is not None else row.sala_id
     target_numero = numero.strip() if numero is not None else (row.numero or "").strip()
@@ -513,6 +559,8 @@ def delete_ventanilla(db: Session, row_id: int) -> bool:
     row = db.query(DigiturnoVentanilla).filter(DigiturnoVentanilla.id == row_id).first()
     if not row:
         return False
+    if is_recepcion_numero(row.numero):
+        raise ValueError("Este registro es un puesto de recepción.")
     tiene = (
         db.query(func.count(DigiturnoTurno.id))
         .filter(DigiturnoTurno.ventanilla_id == row_id)
@@ -544,12 +592,28 @@ def emitir_turno(
     observaciones: str | None,
     recepcionista_id: int,
 ) -> DigiturnoTurno:
+    sala = (
+        db.query(Sala)
+        .filter(Sala.id == sala_id, Sala.sede_id == sede_id, Sala.activo == 1)
+        .first()
+    )
+    if not sala:
+        raise ValueError("Sala o piso destino no válido para la sede seleccionada")
     letra = db.query(DigiturnoLetraAtencion).filter(DigiturnoLetraAtencion.id == letra_id).first()
     if not letra or letra.activo != 1:
         raise ValueError("Letra de atención no válida")
     prioridad = db.query(DigiturnoPrioridad).filter(DigiturnoPrioridad.id == prioridad_id).first()
     if not prioridad or prioridad.activo != 1:
         raise ValueError("Prioridad no válida")
+    from app.services import digiturno_recepcion_puesto as recep_svc
+
+    letras_habilitadas = recep_svc.union_letras_activas_sala(db, sala_id)
+    if not letras_habilitadas:
+        raise ValueError(
+            "Esta sala no tiene letras/EPS asignadas. Configúrelas en Admin → Digiturno → Recepción."
+        )
+    if letra_id not in {int(m["id"]) for m in letras_habilitadas}:
+        raise ValueError("La letra/EPS no está habilitada para esta sala destino")
     fecha_op = fecha_operacion_hoy()
     now = now_bogota()
     cedula = paciente_cedula.strip()
@@ -619,7 +683,15 @@ def list_turnos_hoy(
         )
     rows = q.order_by(DigiturnoTurno.id.desc()).all()
     now = now_bogota()
-    return [turno_to_dict(r, now=now) for r in rows]
+    sala_ids = {r.sala_id for r in rows}
+    sala_nombres: dict[int, str] = {}
+    if sala_ids:
+        for sid, nombre in db.query(Sala.id, Sala.nombre).filter(Sala.id.in_(sala_ids)).all():
+            sala_nombres[sid] = nombre
+    return [
+        {**turno_to_dict(r, now=now), "sala_nombre": sala_nombres.get(r.sala_id, "")}
+        for r in rows
+    ]
 
 
 def _letra_mini(letra: DigiturnoLetraAtencion) -> dict:
@@ -698,7 +770,11 @@ def get_asignacion_ventanillas_resumen(db: Session, sede_id: int | None = None) 
     if sala_ids:
         ventanillas = (
             db.query(DigiturnoVentanilla)
-            .filter(DigiturnoVentanilla.activo == 1, DigiturnoVentanilla.sala_id.in_(sala_ids))
+            .filter(
+                DigiturnoVentanilla.activo == 1,
+                DigiturnoVentanilla.sala_id.in_(sala_ids),
+                ~func.upper(func.trim(DigiturnoVentanilla.numero)).like("REC:%"),
+            )
             .all()
         )
 
@@ -795,7 +871,11 @@ def get_asignacion_ventanillas(db: Session, sede_id: int, sala_id: int) -> dict:
     )
     ventanillas = (
         db.query(DigiturnoVentanilla)
-        .filter(DigiturnoVentanilla.sala_id == sala_id, DigiturnoVentanilla.activo == 1)
+        .filter(
+            DigiturnoVentanilla.sala_id == sala_id,
+            DigiturnoVentanilla.activo == 1,
+            ~func.upper(func.trim(DigiturnoVentanilla.numero)).like("REC:%"),
+        )
         .all()
     )
 
@@ -820,6 +900,7 @@ def asignar_letras_ventanilla(
     *,
     letra_id: int | None = None,
     letra_ids: list[int] | None = None,
+    expect: PuestoKind = "facturacion",
 ) -> DigiturnoVentanilla:
     ids: list[int] = []
     if letra_id is not None:
@@ -831,6 +912,7 @@ def asignar_letras_ventanilla(
     vent = db.query(DigiturnoVentanilla).filter(DigiturnoVentanilla.id == ventanilla_id).first()
     if not vent:
         raise LookupError("Ventanilla no encontrada")
+    assert_puesto_kind(vent.numero, expect)
     for lid in ids:
         letra = db.query(DigiturnoLetraAtencion).filter(DigiturnoLetraAtencion.id == lid).first()
         if not letra or letra.activo != 1:
@@ -859,10 +941,17 @@ def asignar_letras_ventanilla(
     return vent
 
 
-def quitar_letra_ventanilla(db: Session, ventanilla_id: int, letra_id: int) -> DigiturnoVentanilla:
+def quitar_letra_ventanilla(
+    db: Session,
+    ventanilla_id: int,
+    letra_id: int,
+    *,
+    expect: PuestoKind = "facturacion",
+) -> DigiturnoVentanilla:
     vent = db.query(DigiturnoVentanilla).filter(DigiturnoVentanilla.id == ventanilla_id).first()
     if not vent:
         raise LookupError("Ventanilla no encontrada")
+    assert_puesto_kind(vent.numero, expect)
     row = (
         db.query(DigiturnoVentanillaLetra)
         .filter(
@@ -877,10 +966,16 @@ def quitar_letra_ventanilla(db: Session, ventanilla_id: int, letra_id: int) -> D
     return vent
 
 
-def limpiar_letras_ventanilla(db: Session, ventanilla_id: int) -> DigiturnoVentanilla:
+def limpiar_letras_ventanilla(
+    db: Session,
+    ventanilla_id: int,
+    *,
+    expect: PuestoKind = "facturacion",
+) -> DigiturnoVentanilla:
     vent = db.query(DigiturnoVentanilla).filter(DigiturnoVentanilla.id == ventanilla_id).first()
     if not vent:
         raise LookupError("Ventanilla no encontrada")
+    assert_puesto_kind(vent.numero, expect)
     rows = (
         db.query(DigiturnoVentanillaLetra)
         .filter(DigiturnoVentanillaLetra.ventanilla_id == ventanilla_id)
@@ -894,8 +989,26 @@ def limpiar_letras_ventanilla(db: Session, ventanilla_id: int) -> DigiturnoVenta
 
 
 def cola_facturacion(
-    db: Session, sala_id: int, ventanilla_id: int | None = None
+    db: Session,
+    sede_id: int,
+    sala_id: int,
+    ventanilla_id: int | None = None,
 ) -> dict:
+    sala_ok = (
+        db.query(Sala.id)
+        .filter(Sala.id == sala_id, Sala.sede_id == sede_id, Sala.activo == 1)
+        .first()
+    )
+    if not sala_ok:
+        raise ValueError("La sala no pertenece a la sede indicada o está inactiva")
+    if ventanilla_id is not None and ventanilla_esta_pausada(ventanilla_id):
+        letras_info_pausa = letras_asignadas_ventanilla(db, ventanilla_id)
+        return {
+            "turnos": [],
+            "letras_asignadas": letras_info_pausa,
+            "sin_letras_asignadas": len(letras_info_pausa) == 0,
+            "cola_pausada": True,
+        }
     fecha_op = fecha_operacion_hoy()
     letras_info: list[dict] = []
     sin_letras = False
@@ -908,6 +1021,7 @@ def cola_facturacion(
             joinedload(DigiturnoTurno.ventanilla),
         )
         .filter(
+            DigiturnoTurno.sede_id == sede_id,
             DigiturnoTurno.sala_id == sala_id,
             DigiturnoTurno.fecha_operacion == fecha_op,
             DigiturnoTurno.estado == "EN_ESPERA_FACTURACION",
@@ -920,6 +1034,7 @@ def cola_facturacion(
             dirigidos = (
                 db.query(DigiturnoTurno.id)
                 .filter(
+                    DigiturnoTurno.sede_id == sede_id,
                     DigiturnoTurno.sala_id == sala_id,
                     DigiturnoTurno.fecha_operacion == fecha_op,
                     DigiturnoTurno.estado == "EN_ESPERA_FACTURACION",
@@ -955,9 +1070,12 @@ def cola_facturacion(
 
 
 def _primer_turno_cola(
-    db: Session, sala_id: int, ventanilla_id: int | None = None
+    db: Session,
+    sede_id: int,
+    sala_id: int,
+    ventanilla_id: int | None = None,
 ) -> DigiturnoTurno | None:
-    items = cola_facturacion(db, sala_id, ventanilla_id)["turnos"]
+    items = cola_facturacion(db, sede_id, sala_id, ventanilla_id)["turnos"]
     if not items:
         return None
     return _load_turno(db, items[0]["id"])
@@ -1017,12 +1135,26 @@ def reasignar_letra_turno(
     return turno, codigo_anterior
 
 
-def ocupar_ventanilla(db: Session, ventanilla_id: int, user_id: int) -> DigiturnoVentanilla:
+def ocupar_puesto(
+    db: Session,
+    ventanilla_id: int,
+    user_id: int,
+    *,
+    expect: PuestoKind,
+) -> DigiturnoVentanilla:
     vent = db.query(DigiturnoVentanilla).filter(DigiturnoVentanilla.id == ventanilla_id).first()
     if not vent or vent.activo != 1:
-        raise ValueError("Ventanilla no válida")
+        raise ValueError(
+            "Puesto de recepción no válido" if expect == "recepcion" else "Ventanilla no válida"
+        )
+    assert_puesto_kind(vent.numero, expect)
     if vent.usuario_actual_id and vent.usuario_actual_id != user_id:
-        raise ValueError("La ventanilla está ocupada por otro usuario")
+        msg = (
+            "El puesto está ocupado por otro usuario"
+            if expect == "recepcion"
+            else "La ventanilla está ocupada por otro usuario"
+        )
+        raise ValueError(msg)
     db.query(DigiturnoVentanilla).filter(DigiturnoVentanilla.usuario_actual_id == user_id).update(
         {DigiturnoVentanilla.usuario_actual_id: None}
     )
@@ -1030,6 +1162,22 @@ def ocupar_ventanilla(db: Session, ventanilla_id: int, user_id: int) -> Digiturn
     db.commit()
     db.refresh(vent)
     return vent
+
+
+def ocupar_ventanilla(db: Session, ventanilla_id: int, user_id: int) -> DigiturnoVentanilla:
+    return ocupar_puesto(db, ventanilla_id, user_id, expect="facturacion")
+
+
+def liberar_todos_puestos_usuario(db: Session, user_id: int) -> int:
+    """Libera ventanillas y puestos de recepción ocupados por el usuario (misma tabla)."""
+    cerrar_pausas_usuario(db, None, user_id)
+    count = (
+        db.query(DigiturnoVentanilla)
+        .filter(DigiturnoVentanilla.usuario_actual_id == user_id)
+        .update({DigiturnoVentanilla.usuario_actual_id: None})
+    )
+    db.commit()
+    return count
 
 
 def liberar_ventanilla(db: Session, ventanilla_id: int, user_id: int) -> DigiturnoVentanilla:
@@ -1040,6 +1188,8 @@ def liberar_ventanilla(db: Session, ventanilla_id: int, user_id: int) -> Digitur
         user = db.query(Usuario).filter(Usuario.id == user_id).first()
         if not user or user.rol not in ("ADMIN", "GESTOR"):
             raise ValueError("No puede liberar una ventanilla de otro usuario")
+    user_row = db.query(Usuario).filter(Usuario.id == user_id).first()
+    cerrar_pausa_abierta(db, user_row, ventanilla_id=ventanilla_id, motivo_cierre="liberacion_ventanilla")
     vent.usuario_actual_id = None
     db.commit()
     db.refresh(vent)
@@ -1066,17 +1216,48 @@ def llamar_siguiente(
     db: Session, ventanilla_id: int, facturador_id: int
 ) -> DigiturnoTurno:
     vent = db.query(DigiturnoVentanilla).filter(DigiturnoVentanilla.id == ventanilla_id).first()
-    if not vent or vent.activo != 1:
+    if not vent or vent.activo != 1 or is_recepcion_numero(vent.numero):
         raise ValueError("Ventanilla no válida")
     _assert_ventanilla_puede_llamar(db, ventanilla_id)
-    cola = cola_facturacion(db, vent.sala_id, ventanilla_id)
+    sede_id = (
+        db.query(Sala.sede_id).filter(Sala.id == vent.sala_id, Sala.activo == 1).scalar()
+    )
+    if sede_id is None:
+        raise ValueError("La sala de la ventanilla no es válida")
+    assert_puede_tomar_nueva_ficha(db, ventanilla_id, facturador_id)
+    cola = cola_facturacion(db, int(sede_id), vent.sala_id, ventanilla_id)
     if cola.get("sin_letras_asignadas"):
         raise ValueError(
             "Esta ventanilla no tiene letras/servicios asignados. Asígnalas en Administración -> Digiturno."
         )
-    turno = _primer_turno_cola(db, vent.sala_id, ventanilla_id)
+    turno = _primer_turno_cola(db, int(sede_id), vent.sala_id, ventanilla_id)
     if not turno:
         raise LookupError("No hay fichas en espera en esta sala")
+    return _aplicar_llamado_facturacion(db, turno, vent, facturador_id)
+
+
+def rellamar_turno_en_tv(
+    db: Session, turno_id: int, ventanilla_id: int, facturador_id: int
+) -> DigiturnoTurno:
+    """Re-anuncia en TV un turno en estado LLAMADO_FACTURACION (misma ventanilla)."""
+    turno = _load_turno(db, turno_id)
+    if not turno:
+        raise LookupError("Turno no encontrado")
+    vent = db.query(DigiturnoVentanilla).filter(DigiturnoVentanilla.id == ventanilla_id).first()
+    if not vent or vent.activo != 1:
+        raise ValueError("Ventanilla no válida")
+    if not _es_llamado_facturacion(turno.estado):
+        raise ValueError("Solo puede re-llamar un turno que está llamado en TV")
+    activo = _turno_activo_en_ventanilla(db, ventanilla_id)
+    if activo and activo.id != turno_id:
+        raise TurnoActivoEnVentanillaError(
+            "Ya tienes otro turno activo. Debes finalizarlo antes de re-llamar otro paciente.",
+            activo,
+        )
+    if turno.ventanilla_id is not None and turno.ventanilla_id != ventanilla_id:
+        raise ValueError("La ficha está asignada a otra ventanilla")
+    if turno.sala_id != vent.sala_id:
+        raise ValueError("La ficha no pertenece a la sala de esta ventanilla")
     return _aplicar_llamado_facturacion(db, turno, vent, facturador_id)
 
 
@@ -1087,18 +1268,24 @@ def llamar_turno(db: Session, turno_id: int, ventanilla_id: int, facturador_id: 
     vent = db.query(DigiturnoVentanilla).filter(DigiturnoVentanilla.id == ventanilla_id).first()
     if not vent or vent.activo != 1:
         raise ValueError("Ventanilla no válida")
-    rellamado_mismo_turno = (
-        turno.estado == "LLAMADO_FACTURACION"
-        and turno.ventanilla_id == ventanilla_id
-        and turno.id == turno_id
-    )
-    if rellamado_mismo_turno:
-        return _aplicar_llamado_facturacion(db, turno, vent, facturador_id)
-    if turno.estado != "EN_ESPERA_FACTURACION":
+    if _es_llamado_facturacion(turno.estado):
+        activo = _turno_activo_en_ventanilla(db, ventanilla_id)
+        if activo and activo.id == turno_id:
+            return _aplicar_llamado_facturacion(db, turno, vent, facturador_id)
+        if turno.ventanilla_id == ventanilla_id:
+            return _aplicar_llamado_facturacion(db, turno, vent, facturador_id)
+        raise ValueError("La ficha está llamada en otra ventanilla; use re-llamar desde esa ventanilla")
+    if not _es_en_espera_facturacion(turno.estado):
         raise ValueError("La ficha no está en espera de facturación")
+    assert_puede_tomar_nueva_ficha(db, ventanilla_id, facturador_id)
     _assert_ventanilla_puede_llamar(db, ventanilla_id)
     if turno.sala_id != vent.sala_id:
         raise ValueError("La ficha no pertenece a la sala de esta ventanilla")
+    sede_vent = (
+        db.query(Sala.sede_id).filter(Sala.id == vent.sala_id, Sala.activo == 1).scalar()
+    )
+    if sede_vent is None or int(turno.sede_id) != int(sede_vent):
+        raise ValueError("La ficha no pertenece a la sede de esta ventanilla")
     _validar_turno_para_ventanilla(db, turno, ventanilla_id)
     return _aplicar_llamado_facturacion(db, turno, vent, facturador_id)
 
@@ -1107,7 +1294,9 @@ def iniciar_atencion(db: Session, turno_id: int) -> DigiturnoTurno:
     turno = _load_turno(db, turno_id)
     if not turno:
         raise LookupError("Turno no encontrado")
-    if turno.estado != "LLAMADO_FACTURACION":
+    if _es_en_atencion_facturacion(turno.estado):
+        return _load_turno(db, turno_id)  # type: ignore[return-value]
+    if not _es_llamado_facturacion(turno.estado):
         raise ValueError("Solo puede iniciar atención cuando el turno está llamado en TV")
     turno.estado = "EN_ATENCION_FACTURACION"
     turno.fecha_inicio_fact = now_bogota()
@@ -1119,7 +1308,7 @@ def finalizar_facturacion(db: Session, turno_id: int) -> DigiturnoTurno:
     turno = _load_turno(db, turno_id)
     if not turno:
         raise LookupError("Turno no encontrado")
-    if turno.estado != "EN_ATENCION_FACTURACION":
+    if not _es_en_atencion_facturacion(turno.estado):
         raise ValueError("Debe iniciar atención antes de finalizar la facturación")
     now = now_bogota()
     turno.estado = "ESPERA_MEDICO"
@@ -1132,7 +1321,7 @@ def marcar_no_presentado(db: Session, turno_id: int) -> DigiturnoTurno:
     turno = _load_turno(db, turno_id)
     if not turno:
         raise LookupError("Turno no encontrado")
-    if turno.estado != "LLAMADO_FACTURACION":
+    if not _es_llamado_facturacion(turno.estado):
         raise ValueError("No presentado solo aplica antes de iniciar atención")
     turno.estado = "NO_PRESENTADO"
     turno.fecha_finalizacion = now_bogota()
@@ -1161,14 +1350,14 @@ def reasignar_ventanilla_turno(
     turno = _load_turno(db, turno_id)
     if not turno:
         raise LookupError("Turno no encontrado")
-    if turno.estado != "LLAMADO_FACTURACION":
+    if not _es_llamado_facturacion(turno.estado):
         raise ValueError("Solo puede reasignar un turno llamado pendiente de atención")
     vent = (
         db.query(DigiturnoVentanilla)
         .filter(DigiturnoVentanilla.id == nueva_ventanilla_id, DigiturnoVentanilla.activo == 1)
         .first()
     )
-    if not vent:
+    if not vent or is_recepcion_numero(vent.numero):
         raise ValueError("Ventanilla no válida")
     if vent.sala_id != turno.sala_id:
         raise ValueError("La ventanilla debe pertenecer a la sala del turno")
@@ -1194,7 +1383,11 @@ def list_destinos_reasignacion(db: Session, sede_id: int) -> dict:
     for sala in salas:
         vents = (
             db.query(DigiturnoVentanilla)
-            .filter(DigiturnoVentanilla.sala_id == sala.id, DigiturnoVentanilla.activo == 1)
+            .filter(
+                DigiturnoVentanilla.sala_id == sala.id,
+                DigiturnoVentanilla.activo == 1,
+                ~func.upper(func.trim(DigiturnoVentanilla.numero)).like("REC:%"),
+            )
             .order_by(DigiturnoVentanilla.numero)
             .all()
         )
@@ -1226,7 +1419,7 @@ def reasignar_turno_a_destino(
     turno = _load_turno(db, turno_id)
     if not turno:
         raise LookupError("Turno no encontrado")
-    if turno.estado != "LLAMADO_FACTURACION":
+    if not _es_llamado_facturacion(turno.estado):
         raise ValueError("Solo puede reasignar un turno llamado pendiente de atención")
     sala_dest = db.query(Sala).filter(Sala.id == sala_destino_id, Sala.activo == 1).first()
     if not sala_dest:
@@ -1274,6 +1467,7 @@ def build_llamado_ws_payload(turno: DigiturnoTurno) -> dict:
         "prioridad_nombre": turno.prioridad.nombre if turno.prioridad else "",
         "fecha_expiracion_tv": exp_iso,
         "sala_id": turno.sala_id,
+        "sede_id": turno.sede_id,
         "event_id": str(uuid4()),
         "timestamp": int(time.time() * 1000),
     }
@@ -1282,10 +1476,13 @@ def build_llamado_ws_payload(turno: DigiturnoTurno) -> dict:
 def cola_actualizada_payload(
     sala_id: int,
     *,
+    sede_id: int | None = None,
     action: str | None = None,
     codigo_ficha: str | None = None,
 ) -> dict:
     payload: dict = {"type": "digiturno_cola_actualizada", "sala_id": sala_id}
+    if sede_id is not None:
+        payload["sede_id"] = sede_id
     if action:
         payload["action"] = action
     if codigo_ficha:
@@ -1327,8 +1524,10 @@ def pantalla_estado_digiturno(db: Session, identificador: str) -> dict:
             joinedload(DigiturnoTurno.prioridad),
             joinedload(DigiturnoTurno.ventanilla),
         )
+        .join(Sala, DigiturnoTurno.sala_id == Sala.id)
         .filter(
             DigiturnoTurno.sala_id == sala_id,
+            DigiturnoTurno.sede_id == Sala.sede_id,
             DigiturnoTurno.fecha_operacion == fecha_op,
             DigiturnoTurno.estado == "LLAMADO_FACTURACION",
             DigiturnoTurno.fecha_expiracion_tv > now,
@@ -1352,8 +1551,10 @@ def pantalla_estado_digiturno(db: Session, identificador: str) -> dict:
             joinedload(DigiturnoTurno.prioridad),
             joinedload(DigiturnoTurno.ventanilla),
         )
+        .join(Sala, DigiturnoTurno.sala_id == Sala.id)
         .filter(
             DigiturnoTurno.sala_id == sala_id,
+            DigiturnoTurno.sede_id == Sala.sede_id,
             DigiturnoTurno.fecha_operacion == fecha_op,
             DigiturnoTurno.fecha_llamado_fact.isnot(None),
         )
@@ -1373,8 +1574,10 @@ def pantalla_estado_digiturno(db: Session, identificador: str) -> dict:
     ]
     en_espera = (
         db.query(func.count(DigiturnoTurno.id))
+        .join(Sala, DigiturnoTurno.sala_id == Sala.id)
         .filter(
             DigiturnoTurno.sala_id == sala_id,
+            DigiturnoTurno.sede_id == Sala.sede_id,
             DigiturnoTurno.fecha_operacion == fecha_op,
             DigiturnoTurno.estado == "EN_ESPERA_FACTURACION",
         )
@@ -1430,7 +1633,10 @@ def estadisticas_digiturno(
     row = db.execute(text(_ESTADISTICAS_RESUMEN_SQL), params).mappings().first() or {}
 
     def _grp(sql: str) -> list[dict]:
-        return [dict(r) for r in db.execute(text(sql), params).mappings().all()]
+        rows = []
+        for r in db.execute(text(sql), params).mappings().all():
+            rows.append({str(k).lower(): v for k, v in dict(r).items()})
+        return rows
 
     por_letra = _grp(
         """
@@ -1460,27 +1666,39 @@ def estadisticas_digiturno(
     )
     por_ventanilla = _grp(
         """
-        SELECT v.NUMERO AS etiqueta, COUNT(*) AS total
+        SELECT
+            v.ID AS ventanilla_id,
+            v.NUMERO AS ventanilla,
+            sed.NOMBRE AS sede,
+            sal.NOMBRE AS sala,
+            COUNT(*) AS total
         FROM DIGITURNO_TURNOS t
         INNER JOIN DIGITURNO_VENTANILLAS v ON v.ID = t.VENTANILLA_ID
+        INNER JOIN LLAMADOR_SALAS sal ON sal.ID = v.SALA_ID
+        INNER JOIN LLAMADOR_SEDES sed ON sed.ID = sal.SEDE_ID
         WHERE t.FECHA_OPERACION BETWEEN TO_DATE(:ini, 'YYYY-MM-DD') AND TO_DATE(:fin, 'YYYY-MM-DD')
           AND (:sede_id IS NULL OR t.SEDE_ID = :sede_id)
           AND (:sala_id IS NULL OR t.SALA_ID = :sala_id)
           AND (:letra_id IS NULL OR t.LETRA_ID = :letra_id)
-        GROUP BY v.NUMERO
-        ORDER BY total DESC
+          AND t.VENTANILLA_ID IS NOT NULL
+        GROUP BY v.ID, v.NUMERO, sed.NOMBRE, sal.NOMBRE
+        ORDER BY total DESC, sede ASC, sala ASC, ventanilla ASC
         """
     )
+    # FECHA_RECEPCION en Digiturno se almacena como TIMESTAMP naive en hora Colombia (America/Bogota).
     por_hora = _grp(
         """
-        SELECT TO_CHAR(t.FECHA_RECEPCION, 'HH24') AS etiqueta, COUNT(*) AS total
+        SELECT
+            TO_NUMBER(TO_CHAR(t.FECHA_RECEPCION, 'HH24')) AS hora,
+            TO_CHAR(t.FECHA_RECEPCION, 'HH24') AS etiqueta,
+            COUNT(*) AS total
         FROM DIGITURNO_TURNOS t
         WHERE t.FECHA_OPERACION BETWEEN TO_DATE(:ini, 'YYYY-MM-DD') AND TO_DATE(:fin, 'YYYY-MM-DD')
           AND (:sede_id IS NULL OR t.SEDE_ID = :sede_id)
           AND (:sala_id IS NULL OR t.SALA_ID = :sala_id)
           AND (:letra_id IS NULL OR t.LETRA_ID = :letra_id)
         GROUP BY TO_CHAR(t.FECHA_RECEPCION, 'HH24')
-        ORDER BY etiqueta
+        ORDER BY TO_NUMBER(TO_CHAR(t.FECHA_RECEPCION, 'HH24'))
         """
     )
 

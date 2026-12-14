@@ -1,10 +1,15 @@
 """Utilidades de zona horaria — operación en America/Bogota."""
 
-from datetime import date, datetime, time, timedelta
-from zoneinfo import ZoneInfo
+from datetime import date, datetime, time, timedelta, timezone
 
-BOGOTA_TZ = ZoneInfo("America/Bogota")
-UTC = ZoneInfo("UTC")
+try:
+    from zoneinfo import ZoneInfo
+
+    BOGOTA_TZ = ZoneInfo("America/Bogota")
+    UTC = ZoneInfo("UTC")
+except Exception:  # pragma: no cover — Windows sin tzdata
+    BOGOTA_TZ = timezone(timedelta(hours=-5))
+    UTC = timezone.utc
 
 # Llamadas médicas / dashboard: TIMESTAMP naive en UTC. Digiturno: naive en hora Colombia.
 DB_STORES_UTC_NAIVE = True
@@ -85,3 +90,69 @@ def utc_naive_to_bogota(dt: datetime) -> datetime:
 
 def bogota_hour_from_utc_naive(dt: datetime) -> int:
     return utc_naive_to_bogota(dt).hour
+
+
+def day_bounds_bogota_naive_inclusive(start: date, end: date) -> tuple[datetime, datetime]:
+    """Rango inclusive en hora Colombia naive (Digiturno / auditoría)."""
+    start_dt = datetime.combine(start, time.min)
+    end_dt = datetime.combine(end, time(23, 59, 59))
+    return start_dt, end_dt
+
+
+def ensure_bogota_naive(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is not None:
+        return dt.astimezone(BOGOTA_TZ).replace(tzinfo=None)
+    return dt
+
+
+def sec_between_nonneg(end: datetime | None, start: datetime | None) -> int | None:
+    end_n = ensure_bogota_naive(end)
+    start_n = ensure_bogota_naive(start)
+    if end_n is None or start_n is None:
+        return None
+    delta = (end_n - start_n).total_seconds()
+    if delta < 0:
+        return None
+    return int(delta)
+
+
+def format_hms_bogota_naive(dt: datetime | None) -> str | None:
+    n = ensure_bogota_naive(dt)
+    if n is None:
+        return None
+    return n.strftime("%H:%M:%S")
+
+
+def format_duration_min_sec(total_sec: int | None) -> str | None:
+    if total_sec is None or total_sec < 0:
+        return None
+    s = int(total_sec)
+    if s < 60:
+        return f"{s} seg"
+    m, rem = divmod(s, 60)
+    if rem == 0:
+        return f"{m} min"
+    return f"{m} min {rem} seg"
+
+
+def format_duration_hours_min(total_sec: int | None) -> str | None:
+    if total_sec is None or total_sec < 0:
+        return None
+    s = int(total_sec)
+    if s < 60:
+        return f"{s} seg"
+    total_min = s // 60
+    h, rem = divmod(total_min, 60)
+    if h == 0:
+        return f"{total_min} min"
+    if rem == 0:
+        return f"{h}h"
+    return f"{h}h {rem}m"
+
+
+def format_time_ampm_bogota_from_llamada_db(dt: datetime) -> str:
+    """Hora 12h Colombia para `LLAMADOR_LLAMADAS.fecha_llamada` (naive UTC en BD)."""
+    local = utc_naive_to_bogota(dt)
+    return local.strftime("%I:%M %p").lstrip("0").replace(" 0", " ")

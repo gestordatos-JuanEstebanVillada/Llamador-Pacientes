@@ -1,31 +1,122 @@
 import { AnimatePresence, motion } from "framer-motion";
-import { ChevronDown, Loader2, RefreshCw } from "lucide-react";
+import { ChevronDown, Loader2, MapPin, Printer, RefreshCw, X } from "lucide-react";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, Navigate } from "react-router-dom";
 import toast from "react-hot-toast";
 
+import {
+  InteractiveGuideSwitch,
+  type GuideStepItem,
+} from "../../components/InteractiveGuideSwitch";
 import { BrandLogo } from "../../components/BrandLogo";
+import { AdminLoader } from "../../components/admin/AdminLoader";
 import { Modal } from "../../components/admin/Modal";
+import { PacienteConsultaCncitPanel } from "../../components/digiturno/PacienteConsultaCncitPanel";
+import { CustomSelect } from "../../components/ui/CustomSelect";
 import {
   clearRecepcionConfig,
+  clearRecepcionSessionStorage,
   loadRecepcionConfig,
+  loadStoredAuthSession,
   saveRecepcionConfig,
   type RecepcionStoredConfig,
 } from "../../constants/storage";
 import { useAuth } from "../../context/AuthContext";
-import { useDigiturnoColaWs } from "../../hooks/useDigiturnoColaWs";
+import { useSedeSalaCatalog } from "../../hooks/useSedeSalaCatalog";
 import { api } from "../../lib/api";
 import { formatDigiturnoTimeBogota, todayIsoBogota } from "../../lib/dateBogota";
+import { buildThermalTicketPayload, printThermalTicket } from "../../lib/thermalTicketPrint";
 import type {
   DigiturnoLetra,
   DigiturnoPrioridad,
   DigiturnoTurno,
   PacienteDigiturnoConsulta,
-  Sede,
   Sala,
 } from "../../types";
 
 const ITEMS_PER_PAGE = 10;
+const FICHAS_POLL_MS = 20_000;
+
+const RECEPCION_GUIDE_STEPS: GuideStepItem[] = [
+  {
+    id: "emision",
+    title: "Emisión de ficha (Vista general)",
+    element: '[data-tour="recepcion-card-emision"]',
+    popover: {
+      title: "Emisión de ficha",
+      description:
+        "Desde este panel registras la llegada de cada paciente, defines su prioridad, ubicación destino y emites su turno impreso.",
+      side: "bottom",
+      align: "start",
+    },
+  },
+  {
+    id: "prioridad",
+    title: "1. Seleccionar Prioridad",
+    element: '[data-tour="recepcion-prioridad"]',
+    popover: {
+      title: "Prioridad",
+      description:
+        "Elige si el paciente tiene atención preferencial (Niños menores, Adulto mayor, Embarazadas, Discapacitados, Tiempo límite) o déjalo en General.",
+      side: "bottom",
+    },
+  },
+  {
+    id: "cedula",
+    title: "2. Consultar Cédula del Paciente",
+    element: '[data-tour="recepcion-cedula"]',
+    popover: {
+      title: "Cédula del paciente",
+      description:
+        "Escribe aquí el número de documento del paciente y presiona 'Consultar' (o Enter) para traer automáticamente sus datos y citas del día desde el sistema.",
+      side: "bottom",
+    },
+  },
+  {
+    id: "sala",
+    title: "3. Elegir Sala / Piso destino",
+    element: '[data-tour="recepcion-sala-destino"]',
+    popover: {
+      title: "Sala / Piso destino",
+      description:
+        "Selecciona la sala o piso de esta sede hacia donde debe dirigirse el paciente. Al elegirla, se habilitarán abajo las fichas/EPS permitidas para esa ubicación.",
+      side: "top",
+    },
+  },
+  {
+    id: "eps",
+    title: "4. Seleccionar EPS / Letra",
+    element: '[data-tour="recepcion-eps-letra"]',
+    popover: {
+      title: "EPS / Letra",
+      description:
+        "Escoge el servicio o EPS correspondiente al trámite del paciente (puedes usar el buscador rápido de la derecha si hay varias opciones).",
+      side: "top",
+    },
+  },
+  {
+    id: "generar",
+    title: "5. Generar ficha e impresión térmica",
+    element: '[data-tour="recepcion-generar-ficha"]',
+    popover: {
+      title: "Generar ficha",
+      description:
+        "Al presionar este botón se crea el turno en la cola de la sala elegida y se abre automáticamente el comprobante térmico de 80mm listo para entregar al paciente.",
+      side: "top",
+    },
+  },
+  {
+    id: "fichas-hoy",
+    title: "6. Historial de Fichas emitidas hoy",
+    element: '[data-tour="recepcion-fichas-hoy"]',
+    popover: {
+      title: "Fichas emitidas hoy",
+      description:
+        "Despliega esta sección para revisar todas las fichas generadas hoy en la sede activa, su destino asignado y su estado actual.",
+      side: "top",
+    },
+  },
+];
 
 function formatHoyCorto(iso: string): string {
   const [y, m, d] = iso.split("-");
@@ -39,17 +130,19 @@ export default function RecepcionPage() {
   const { token, username, rol, logout, isAuthenticated } = useAuth();
   const userKey = username ?? "";
 
-  const [sedes, setSedes] = useState<Sede[]>([]);
-  const [salas, setSalas] = useState<Sala[]>([]);
   const [isConfigured, setIsConfigured] = useState(false);
   const [cfg, setCfg] = useState<RecepcionStoredConfig | null>(null);
   const [validatingSession, setValidatingSession] = useState(true);
 
   const [draftSedeId, setDraftSedeId] = useState<number | "">("");
-  const [draftSalaId, setDraftSalaId] = useState<number | "">("");
-  const [savingPuesto, setSavingPuesto] = useState(false);
+  const [savingSede, setSavingSede] = useState(false);
+  const [salasSede, setSalasSede] = useState<Sala[]>([]);
+  const [salaDestinoId, setSalaDestinoId] = useState<number | null>(null);
 
-  const [letras, setLetras] = useState<DigiturnoLetra[]>([]);
+  const [letrasEmision, setLetrasEmision] = useState<DigiturnoLetra[]>([]);
+  const [letrasCatalogo, setLetrasCatalogo] = useState<DigiturnoLetra[]>([]);
+  const [sinAsignacionSala, setSinAsignacionSala] = useState(false);
+  const [loadingLetrasSala, setLoadingLetrasSala] = useState(false);
   const [prioridades, setPrioridades] = useState<DigiturnoPrioridad[]>([]);
   const [cedula, setCedula] = useState("");
   const [pacienteNombreDetectado, setPacienteNombreDetectado] = useState<string | null>(null);
@@ -63,9 +156,11 @@ export default function RecepcionPage() {
   const [turnos, setTurnos] = useState<DigiturnoTurno[]>([]);
   const [isFichasOpen, setIsFichasOpen] = useState(false);
   const [fichasLoading, setFichasLoading] = useState(false);
-  const [needsRefresh, setNeedsRefresh] = useState(false);
+  const [, setNeedsRefresh] = useState(false);
   const [totalFichasHoy, setTotalFichasHoy] = useState(0);
   const isFichasOpenRef = useRef(false);
+  const refreshFichasBadgeRef = useRef<() => Promise<void>>(async () => {});
+  const fetchFichasHoyRef = useRef<() => Promise<void>>(async () => {});
   const [busqueda, setBusqueda] = useState("");
   const [estadoFiltro, setEstadoFiltro] = useState("");
   const [ticket, setTicket] = useState<DigiturnoTurno | null>(null);
@@ -73,81 +168,133 @@ export default function RecepcionPage() {
   const [nuevaLetra, setNuevaLetra] = useState<number | "">("");
   const [nuevaPrioridad, setNuevaPrioridad] = useState<number | "">("");
 
-  useEffect(() => {
-    if (!token) return;
-    void api.getSedes(token).then((rows) => {
-      const list = (rows as Sede[]).filter((s) => s.activo);
-      setSedes(list);
-      setDraftSedeId((prev) => (prev === "" && list.length === 1 ? list[0].id : prev));
-    });
-  }, [token]);
+  const noopSala = useCallback(() => {}, []);
+  const { sedes } = useSedeSalaCatalog(
+    token,
+    draftSedeId,
+    setDraftSedeId,
+    noopSala,
+    noopSala,
+    { preselectDefaults: false },
+  );
 
   useEffect(() => {
-    if (!token || draftSedeId === "") {
-      setSalas([]);
+    if (!token || !cfg?.sedeId) {
+      setSalasSede([]);
       return;
     }
-    void api.getSalas(token, Number(draftSedeId)).then((rows) => {
-      setSalas((rows as Sala[]).filter((s) => s.activo));
-    });
-  }, [token, draftSedeId]);
+    void api
+      .getSalas(token, cfg.sedeId)
+      .then((rows) => setSalasSede((rows as Sala[]).filter((s) => s.activo !== false)))
+      .catch(() => setSalasSede([]));
+  }, [token, cfg?.sedeId]);
+
+  const salaNombreById = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const s of salasSede) map.set(s.id, s.nombre);
+    return map;
+  }, [salasSede]);
 
   useEffect(() => {
-    if (!token || !userKey || sedes.length === 0) {
-      if (!userKey) setValidatingSession(false);
+    if (!token || !username) {
+      setValidatingSession(false);
       return;
     }
-
-    const stored = loadRecepcionConfig(userKey);
+    const stored = loadRecepcionConfig(username);
     if (!stored) {
       setValidatingSession(false);
       return;
     }
+    if (sedes.length === 0) return;
 
     const sede = sedes.find((s) => s.id === stored.sedeId);
     if (!sede) {
-      clearRecepcionConfig(userKey);
+      clearRecepcionConfig(username);
       setValidatingSession(false);
       return;
     }
 
-    void (async () => {
-      try {
-        const salasRows = (await api.getSalas(token, sede.id)) as Sala[];
-        const salasActivas = salasRows.filter((s) => s.activo && s.sede_id === sede.id);
-        const sala = salasActivas.find((s) => s.id === stored.salaId);
-        if (!sala) {
-          clearRecepcionConfig(userKey);
-          return;
-        }
-        const hydrated: RecepcionStoredConfig = {
-          sedeId: sede.id,
-          salaId: sala.id,
-          sedeNombre: sede.nombre,
-          salaNombre: sala.nombre,
-          configured: true,
-        };
-        saveRecepcionConfig(hydrated, userKey);
-        setCfg(hydrated);
-        setIsConfigured(true);
-        setDraftSedeId(sede.id);
-        setDraftSalaId(sala.id);
-      } finally {
-        setValidatingSession(false);
-      }
-    })();
-  }, [token, userKey, sedes]);
+    setCfg(stored);
+    setIsConfigured(true);
+    setDraftSedeId(stored.sedeId);
+    setValidatingSession(false);
+  }, [token, username, sedes]);
+
+  useEffect(() => {
+    const onPageHide = (event: PageTransitionEvent) => {
+      if (event.persisted) return;
+      const nav = performance.getEntriesByType("navigation")[0] as
+        | PerformanceNavigationTiming
+        | undefined;
+      if (nav?.type === "reload") return;
+
+      const session = loadStoredAuthSession();
+      if (!session?.token || !loadRecepcionConfig(userKey)) return;
+      void fetch("/api/digiturno/recepcion/desconectar", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${session.token}` },
+        keepalive: true,
+      });
+    };
+    window.addEventListener("pagehide", onPageHide);
+    return () => window.removeEventListener("pagehide", onPageHide);
+  }, [userKey]);
 
   useEffect(() => {
     if (!token || !isConfigured || !cfg?.sedeId) return;
-    void api.digiturno.listLetras(token, { soloActivas: true }).then(setLetras);
-    void api.digiturno.listPrioridades(token, true).then(setPrioridades);
+    void api.digiturno
+      .listLetras(token, { soloActivas: true })
+      .then((rows) => setLetrasCatalogo(Array.isArray(rows) ? rows : []));
+    void api.digiturno
+      .listPrioridades(token, true)
+      .then((rows) => setPrioridades(Array.isArray(rows) ? rows : []));
   }, [token, isConfigured, cfg?.sedeId]);
+
+  useEffect(() => {
+    if (!token || !isConfigured || !cfg?.sedeId || salaDestinoId == null) {
+      setLetrasEmision([]);
+      setSinAsignacionSala(false);
+      setLetraId(null);
+      return;
+    }
+    let cancelled = false;
+    setLoadingLetrasSala(true);
+    setLetraId(null);
+    void api.digiturno
+      .getRecepcionLetrasDisponibles(token, cfg.sedeId, salaDestinoId)
+      .then((res) => {
+        if (cancelled) return;
+        const mini = res.letras ?? [];
+        setLetrasEmision(
+          mini.map((l) => ({
+            id: l.id,
+            letra: l.letra,
+            nombre_eps: l.nombre_eps,
+            activo: true,
+            sede_id: cfg.sedeId,
+            sede_nombre: cfg.sedeNombre ?? "",
+          })),
+        );
+        setSinAsignacionSala(Boolean(res.sin_asignacion));
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setLetrasEmision([]);
+          setSinAsignacionSala(true);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingLetrasSala(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, isConfigured, cfg?.sedeId, cfg?.sedeNombre, salaDestinoId]);
 
   const refreshFichasBadgeOnly = useCallback(async () => {
     if (!token || !isConfigured || !cfg) return;
     try {
-      const rows = await api.digiturno.listTurnosHoy(token, { salaId: cfg.salaId });
+      const rows = await api.digiturno.listTurnosHoy(token, { sedeId: cfg.sedeId });
       setTotalFichasHoy(rows.length);
     } catch {
       /* badge opcional; no bloquear la UI */
@@ -159,7 +306,7 @@ export default function RecepcionPage() {
     setFichasLoading(true);
     try {
       const rows = await api.digiturno.listTurnosHoy(token, {
-        salaId: cfg.salaId,
+        sedeId: cfg.sedeId,
         busqueda: busqueda || undefined,
         estado: estadoFiltro || undefined,
       });
@@ -172,6 +319,37 @@ export default function RecepcionPage() {
       setFichasLoading(false);
     }
   }, [token, isConfigured, cfg, busqueda, estadoFiltro]);
+
+  refreshFichasBadgeRef.current = refreshFichasBadgeOnly;
+  fetchFichasHoyRef.current = fetchFichasHoy;
+
+  const sedeIdOperativa = cfg?.sedeId;
+
+  const imprimirTicketTurno = useCallback(
+    (turno: DigiturnoTurno, salaDestinoNombre?: string) => {
+      if (!cfg) {
+        toast.error("Configure la sede antes de imprimir");
+        return;
+      }
+      const fechaIso = turno.fecha_recepcion?.trim() || new Date().toISOString();
+      const destino =
+        salaDestinoNombre?.trim() ||
+        turno.sala_nombre?.trim() ||
+        salaNombreById.get(turno.sala_id) ||
+        "—";
+      printThermalTicket(
+        buildThermalTicketPayload({
+          sedeNombre: cfg.sedeNombre ?? "",
+          salaNombre: destino,
+          epsNombre: turno.nombre_eps?.trim() || "—",
+          prioridadNombre: turno.prioridad_nombre?.trim() || "General",
+          fichaCodigo: turno.codigo_ficha?.trim() || "—",
+          fechaRecepcionIso: fechaIso,
+        }),
+      );
+    },
+    [cfg, salaNombreById],
+  );
 
   useEffect(() => {
     isFichasOpenRef.current = isFichasOpen;
@@ -186,18 +364,15 @@ export default function RecepcionPage() {
     void fetchFichasHoy();
   }, [isConfigured, isFichasOpen, busqueda, estadoFiltro, fetchFichasHoy]);
 
-  useDigiturnoColaWs(
-    isConfigured ? (cfg?.salaId ?? null) : null,
-    token,
-    () => {
-      if (isFichasOpenRef.current) void fetchFichasHoy();
-      else {
-        setNeedsRefresh(true);
-        void refreshFichasBadgeOnly();
-      }
-    },
-    isConfigured,
-  );
+  useEffect(() => {
+    if (!isConfigured || sedeIdOperativa == null) return;
+    const tick = () => {
+      void refreshFichasBadgeRef.current();
+      if (isFichasOpenRef.current) void fetchFichasHoyRef.current();
+    };
+    const id = window.setInterval(tick, FICHAS_POLL_MS);
+    return () => window.clearInterval(id);
+  }, [isConfigured, sedeIdOperativa]);
 
   const checkOperationalDay = useCallback(() => {
     const hoy = todayIsoBogota();
@@ -227,13 +402,22 @@ export default function RecepcionPage() {
     setCurrentPage(1);
   }, [busqueda, estadoFiltro]);
 
+  const letrasDisponibles = letrasEmision;
+
   const letrasFiltradas = useMemo(() => {
     const q = epsFiltro.trim().toLowerCase();
-    if (!q) return letras;
-    return letras.filter(
+    const base = letrasDisponibles;
+    if (!q) return base;
+    return base.filter(
       (l) => l.letra.toLowerCase().includes(q) || l.nombre_eps.toLowerCase().includes(q),
     );
-  }, [letras, epsFiltro]);
+  }, [letrasDisponibles, epsFiltro]);
+
+  useEffect(() => {
+    if (letraId != null && !letrasDisponibles.some((l) => l.id === letraId)) {
+      setLetraId(null);
+    }
+  }, [letrasDisponibles, letraId]);
 
   const totalPages = Math.max(1, Math.ceil(turnos.length / ITEMS_PER_PAGE));
   const pageSafe = Math.min(currentPage, totalPages);
@@ -250,51 +434,77 @@ export default function RecepcionPage() {
     if (prioridadId == null && prioridadDefault) setPrioridadId(prioridadDefault.id);
   }, [prioridadDefault, prioridadId]);
 
+  const liberarPuestoActual = useCallback(async () => {
+    if (!token) return;
+    try {
+      await api.digiturno.desconectarRecepcion(token);
+    } catch {
+      /* ignorar */
+    }
+  }, [token]);
+
+  const puedeGenerarFicha =
+    Boolean(cfg) &&
+    Boolean(cedula.trim()) &&
+    letraId != null &&
+    prioridadId != null &&
+    salaDestinoId != null;
+
   if (!isAuthenticated || !token) return <Navigate to="/login" replace />;
 
   if (validatingSession) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-slate-600">
-        Cargando puesto de recepción…
+      <div className="flex min-h-screen items-center justify-center bg-slate-50/60">
+        <AdminLoader mensaje="Cargando puesto de recepción…" subtitulo="" />
       </div>
     );
   }
 
-  const onSedeChange = (sedeId: number) => {
-    setDraftSedeId(sedeId);
-    setDraftSalaId("");
+  const resetConfiguracionPuesto = () => {
+    setDraftSedeId("");
+    setSalasSede([]);
+    setSalaDestinoId(null);
+    setCfg(null);
+    setIsConfigured(false);
   };
 
-  const guardarYContinuar = () => {
-    if (draftSedeId === "" || draftSalaId === "" || !userKey) return;
-    const sede = sedes.find((s) => s.id === draftSedeId);
-    const sala = salas.find((s) => s.id === draftSalaId);
-    if (!sede || !sala) return;
+  const handleLogout = async () => {
+    try {
+      await liberarPuestoActual();
+    } finally {
+      clearRecepcionSessionStorage(userKey);
+      resetConfiguracionPuesto();
+      logout();
+    }
+  };
 
-    setSavingPuesto(true);
+  const handleCambiarSede = async () => {
+    await liberarPuestoActual();
+    clearRecepcionSessionStorage(userKey);
+    resetConfiguracionPuesto();
+  };
+
+  const conectarRecepcion = async () => {
+    if (draftSedeId === "" || !userKey) return;
+    const sede = sedes.find((s) => s.id === draftSedeId);
+    if (!sede) return;
+
+    setSavingSede(true);
     try {
       const next: RecepcionStoredConfig = {
         sedeId: sede.id,
-        salaId: sala.id,
         sedeNombre: sede.nombre,
-        salaNombre: sala.nombre,
         configured: true,
+        username: userKey,
       };
       saveRecepcionConfig(next, userKey);
       setCfg(next);
       setIsConfigured(true);
-      toast.success("Puesto de recepción guardado");
+      setSalaDestinoId(null);
+      toast.success("Recepción lista");
     } finally {
-      setSavingPuesto(false);
+      setSavingSede(false);
     }
-  };
-
-  const cambiarSedeSala = () => {
-    if (cfg) {
-      setDraftSedeId(cfg.sedeId);
-      setDraftSalaId(cfg.salaId);
-    }
-    setIsConfigured(false);
   };
 
   const onCedulaChange = (value: string) => {
@@ -330,24 +540,25 @@ export default function RecepcionPage() {
 
   const generarFicha = async (e: FormEvent) => {
     e.preventDefault();
-    if (!cfg || !letraId || !prioridadId) {
-      toast.error("Complete EPS y prioridad");
+    if (!cfg || !letraId || !prioridadId || salaDestinoId == null) {
+      toast.error("Complete cédula, sala destino, EPS y prioridad");
       return;
     }
     if (!cedula.trim()) {
       toast.error("Ingrese la cédula del paciente");
       return;
     }
+    const destinoNombre = salaNombreById.get(salaDestinoId) ?? "";
     try {
       const turno = await api.digiturno.emitirTurno(token, {
         sede_id: cfg.sedeId,
-        sala_id: cfg.salaId,
+        sala_id: salaDestinoId,
         letra_id: letraId,
         prioridad_id: prioridadId,
         paciente_cedula: cedula.trim(),
         paciente_nombre: pacienteNombreDetectado,
       });
-      setTicket(turno);
+      setTicket({ ...turno, sala_nombre: turno.sala_nombre || destinoNombre });
       toast.success(`Ficha generada: ${turno.codigo_ficha}`, { duration: 5_000 });
       setCedula("");
       setPacienteNombreDetectado(null);
@@ -395,7 +606,7 @@ export default function RecepcionPage() {
   };
 
   if (!isConfigured) {
-    const canSave = draftSedeId !== "" && draftSalaId !== "" && !savingPuesto;
+    const canSave = draftSedeId !== "" && !savingSede;
 
     return (
       <div className="flex min-h-screen flex-col bg-slate-50">
@@ -409,7 +620,11 @@ export default function RecepcionPage() {
                   ← Volver a Admin
                 </Link>
               )}
-              <button type="button" onClick={logout} className="rounded-xl border border-gray-200 px-3 py-2 hover:bg-slate-50">
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                className="rounded-xl border border-gray-200 px-3 py-2 hover:bg-slate-50"
+              >
                 Cerrar sesión
               </button>
             </div>
@@ -417,58 +632,34 @@ export default function RecepcionPage() {
         </header>
 
         <div className="flex flex-1 flex-col items-center justify-center px-4 py-8">
-          <div className="my-auto w-full max-w-lg rounded-2xl border border-gray-200 bg-white p-8 shadow-sm">
-            <h1 className="text-xl font-semibold text-slate-900">Configuración de Puesto · Recepción</h1>
+          <div className="my-auto w-full max-w-md rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
+            <h1 className="text-xl font-semibold text-slate-900">Configuración · Recepción</h1>
             <p className="mt-2 text-sm text-slate-500">
-              Selecciona la sede y el piso o sala desde donde vas a generar fichas.
+              Selecciona la sede donde atiendes en recepción general. La sala o piso destino se asigna por
+              paciente al emitir cada ficha.
             </p>
 
             <label className="mt-6 block text-sm font-medium text-slate-700">
               1. Sede
-              <select
-                className={`${inputClass} mt-1`}
+              <CustomSelect
+                className="mt-1"
                 value={draftSedeId}
-                onChange={(e) => onSedeChange(Number(e.target.value))}
-              >
-                {sedes.length !== 1 && <option value="">Selecciona una sede…</option>}
-                {sedes.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.nombre}
-                  </option>
-                ))}
-              </select>
+                placeholder="Selecciona una sede..."
+                options={[
+                  { value: "", label: "Selecciona una sede..." },
+                  ...sedes.map((s) => ({ value: s.id, label: s.nombre })),
+                ]}
+                onChange={(v) => setDraftSedeId(v === "" ? "" : Number(v))}
+              />
             </label>
-
-            <label className="mt-4 block text-sm font-medium text-slate-700">
-              2. Piso / Sala
-              <select
-                className={`${inputClass} mt-1`}
-                value={draftSalaId}
-                disabled={draftSedeId === ""}
-                onChange={(e) => setDraftSalaId(Number(e.target.value))}
-              >
-                <option value="">Selecciona piso o sala…</option>
-                {salas.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.nombre}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            {draftSedeId !== "" && salas.length === 0 && (
-              <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
-                No hay pisos o salas activas configuradas en esta sede.
-              </p>
-            )}
 
             <button
               type="button"
-              disabled={!canSave || salas.length === 0}
-              onClick={guardarYContinuar}
-              className="mt-8 w-full rounded-xl bg-rose-600 py-3 font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+              disabled={!canSave}
+              onClick={() => void conectarRecepcion()}
+              className="mt-6 w-full rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
             >
-              {savingPuesto ? "Guardando…" : "Guardar y Continuar"}
+              {savingSede ? "Conectando…" : "Continuar a Recepción"}
             </button>
           </div>
         </div>
@@ -486,26 +677,32 @@ export default function RecepcionPage() {
               <p className="text-sm font-semibold text-slate-800">Recepción · Digiturno</p>
               {cfg && (
                 <p className="text-xs font-medium text-emerald-700">
-                  {cfg.sedeNombre} · {cfg.salaNombre}
+                  {cfg.sedeNombre} · Recepción general
                 </p>
               )}
               <p className="text-xs text-slate-500">{username}</p>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-sm">
+            <InteractiveGuideSwitch steps={RECEPCION_GUIDE_STEPS} />
             <button
               type="button"
-              onClick={cambiarSedeSala}
+              data-tour="recepcion-cambiar-sede"
+              onClick={() => void handleCambiarSede()}
               className="rounded-xl border border-gray-200 px-3 py-2 hover:border-rose-200 hover:text-rose-600"
             >
-              Cambiar sede / sala
+              Cambiar sede
             </button>
             {rol === "ADMIN" && (
               <Link to="/admin" className="rounded-xl border border-gray-200 px-3 py-2 text-rose-600 hover:bg-rose-50">
                 ← Volver a Admin
               </Link>
             )}
-            <button type="button" onClick={logout} className="rounded-xl border border-gray-200 px-3 py-2 hover:bg-slate-50">
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              className="rounded-xl border border-gray-200 px-3 py-2 hover:bg-slate-50"
+            >
               Cerrar sesión
             </button>
           </div>
@@ -514,12 +711,16 @@ export default function RecepcionPage() {
 
       {cfg && (
         <div className="mx-auto flex max-w-7xl flex-col gap-6 p-4">
-          <section className="w-full rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+          <section
+            data-tour="recepcion-card-emision"
+            className="w-full rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
+          >
             <h2 className="text-lg font-semibold text-slate-800">Emisión de ficha</h2>
             <form className="mt-5 space-y-5" onSubmit={generarFicha}>
-              <FieldBlock label="Prioridad">
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {prioridades.map((p) => (
+              <div data-tour="recepcion-prioridad">
+                <FieldBlock label="Prioridad">
+                  <div className="mt-2 flex flex-wrap gap-2">
+                  {(Array.isArray(prioridades) ? prioridades : []).map((p) => (
                     <button
                       key={p.id}
                       type="button"
@@ -533,10 +734,14 @@ export default function RecepcionPage() {
                       {p.nombre}
                     </button>
                   ))}
-                </div>
-              </FieldBlock>
+                  </div>
+                </FieldBlock>
+              </div>
 
-              <label className="block text-sm font-medium text-slate-700">
+              <label
+                data-tour="recepcion-cedula"
+                className="block text-sm font-medium text-slate-700"
+              >
                 Cédula del paciente
                 <CedulaInput
                   value={cedula}
@@ -546,51 +751,144 @@ export default function RecepcionPage() {
                 />
               </label>
 
-              <div>
+              <div data-tour="recepcion-sala-destino">
+                <FieldBlock label="Sala / Piso destino">
+                  {salasSede.length === 0 ? (
+                  <p className="mt-2 text-sm text-amber-700">
+                    No hay salas activas en esta sede. Contacte al administrador.
+                  </p>
+                ) : (
+                  <>
+                    {salasSede.length > 8 ? (
+                      <CustomSelect
+                        className="mt-2"
+                        value={salaDestinoId ?? ""}
+                        placeholder="Buscar sala o piso..."
+                        searchable
+                        options={salasSede.map((s) => ({ value: s.id, label: s.nombre }))}
+                        onChange={(v) => {
+                          setSalaDestinoId(v === "" ? null : Number(v));
+                          setLetraId(null);
+                        }}
+                      />
+                    ) : null}
+                    <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {salasSede.map((s) => {
+                        const selected = salaDestinoId === s.id;
+                        return (
+                          <button
+                            key={s.id}
+                            type="button"
+                            onClick={() => {
+                              setSalaDestinoId(s.id);
+                              setLetraId(null);
+                            }}
+                            className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 text-left text-sm transition-colors ${
+                              selected
+                                ? "border-rose-500 bg-rose-50/70 font-semibold text-rose-700"
+                                : "border-slate-200 text-slate-700 hover:border-rose-200 hover:bg-rose-50/40"
+                            }`}
+                          >
+                            <MapPin className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+                            <span className="min-w-0 flex-1 leading-snug">{s.nombre}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {salaDestinoId == null ? (
+                      <p className="mt-2 text-xs text-amber-700">
+                        Seleccione la sala o piso al que debe dirigirse el paciente.
+                      </p>
+                    ) : null}
+                  </>
+                  )}
+                </FieldBlock>
+              </div>
+
+              <div data-tour="recepcion-eps-letra">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-sm font-medium text-slate-700">EPS / Letra</span>
-                  {letras.length > 8 && (
-                    <input
-                      type="search"
-                      className="w-full max-w-xs rounded-lg border border-gray-200 px-3 py-1.5 text-sm shadow-sm focus:border-rose-300 focus:outline-none focus:ring-2 focus:ring-rose-100"
-                      placeholder="Filtrar EPS o letra…"
-                      value={epsFiltro}
-                      onChange={(e) => setEpsFiltro(e.target.value)}
-                    />
+                  {salaDestinoId != null && letrasDisponibles.length > 8 && (
+                    <div className="relative w-full max-w-xs">
+                      <input
+                        type="text"
+                        autoComplete="off"
+                        className="w-full rounded-lg border border-gray-200 py-1.5 pl-3 pr-9 text-sm shadow-sm focus:border-rose-300 focus:outline-none focus:ring-2 focus:ring-rose-100"
+                        placeholder="Filtrar EPS o letra…"
+                        value={epsFiltro}
+                        onChange={(e) => setEpsFiltro(e.target.value)}
+                      />
+                      {epsFiltro.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setEpsFiltro("")}
+                          className="search-clear-btn"
+                          aria-label="Limpiar búsqueda"
+                        >
+                          <X className="h-4 w-4" aria-hidden />
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
-                <div className="mt-3 grid max-h-[340px] grid-cols-2 gap-3 overflow-y-auto pr-1 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
-                  {letrasFiltradas.map((l) => (
-                    <button
-                      key={l.id}
-                      type="button"
-                      onClick={() => setLetraId(l.id)}
-                      className={`rounded-xl border px-3 py-3 text-left transition-colors ${
-                        letraId === l.id ? "border-rose-400 bg-rose-50" : "border-gray-200 hover:border-rose-200"
-                      }`}
-                    >
-                      <span className="text-xl font-black text-rose-600">{l.letra}</span>
-                      <p className="truncate text-sm text-slate-600" title={l.nombre_eps}>
-                        {l.nombre_eps}
-                      </p>
-                    </button>
-                  ))}
-                </div>
-                {letrasFiltradas.length === 0 && (
-                  <p className="mt-2 text-sm text-slate-500">Ninguna EPS coincide con el filtro.</p>
+                {salaDestinoId == null ? (
+                  <p className="mt-3 rounded-xl border border-amber-100 bg-amber-50/80 px-4 py-3 text-sm text-amber-900">
+                    Selecciona primero una Sala / Piso destino arriba para ver las fichas/EPS habilitadas para
+                    esa ubicación.
+                  </p>
+                ) : loadingLetrasSala ? (
+                  <p className="mt-3 flex items-center gap-2 text-sm text-slate-500">
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                    Cargando EPS habilitadas para esta sala…
+                  </p>
+                ) : sinAsignacionSala || letrasDisponibles.length === 0 ? (
+                  <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                    Esta sala no tiene letras/EPS asignadas. Configúralas en Admin → Digiturno → Recepción →
+                    Asignación de atención.
+                  </p>
+                ) : (
+                  <>
+                    <div className="mt-3 grid max-h-[340px] grid-cols-2 gap-3 overflow-y-auto pr-1 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+                      {letrasFiltradas.map((l) => (
+                        <button
+                          key={l.id}
+                          type="button"
+                          onClick={() => setLetraId(l.id)}
+                          className={`rounded-xl border px-3 py-3 text-left transition-colors ${
+                            letraId === l.id
+                              ? "border-rose-400 bg-rose-50"
+                              : "border-gray-200 hover:border-rose-200"
+                          }`}
+                        >
+                          <span className="text-xl font-black text-rose-600">{l.letra}</span>
+                          <p className="truncate text-sm text-slate-600" title={l.nombre_eps}>
+                            {l.nombre_eps}
+                          </p>
+                        </button>
+                      ))}
+                    </div>
+                    {letrasFiltradas.length === 0 && epsFiltro.trim() && (
+                      <p className="mt-2 text-sm text-slate-500">Ninguna EPS coincide con el filtro.</p>
+                    )}
+                  </>
                 )}
               </div>
 
               <button
                 type="submit"
-                className="w-full rounded-xl bg-[#E11D48] py-3.5 text-base font-semibold text-white hover:bg-rose-700"
+                data-tour="recepcion-generar-ficha"
+                disabled={!puedeGenerarFicha}
+                className="w-full rounded-xl bg-[#E11D48] py-3.5 text-base font-semibold text-white hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Generar ficha
               </button>
             </form>
           </section>
 
-          <section className="w-full overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm">
+          <section
+            data-tour="recepcion-fichas-hoy"
+            className="w-full overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm"
+          >
             <button
               type="button"
               onClick={toggleFichasOpen}
@@ -645,22 +943,39 @@ export default function RecepcionPage() {
                     ) : (
                       <>
                         <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
-                          <input
-                            className={`${inputClass} sm:min-w-[220px]`}
-                            placeholder="Buscar cédula, nombre o ficha"
-                            value={busqueda}
-                            onChange={(e) => setBusqueda(e.target.value)}
-                          />
-                          <select
-                            className={`${inputClass} sm:min-w-[180px]`}
+                          <div className="relative sm:min-w-[220px]">
+                            <input
+                              type="text"
+                              autoComplete="off"
+                              className={`${inputClass} w-full pr-9`}
+                              placeholder="Buscar cédula, nombre o ficha"
+                              value={busqueda}
+                              onChange={(e) => setBusqueda(e.target.value)}
+                            />
+                            {busqueda.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setBusqueda("")}
+                                className="search-clear-btn"
+                                aria-label="Limpiar búsqueda"
+                              >
+                                <X className="h-4 w-4" aria-hidden />
+                              </button>
+                            )}
+                          </div>
+                          <CustomSelect
+                            className="sm:min-w-[180px]"
                             value={estadoFiltro}
-                            onChange={(e) => setEstadoFiltro(e.target.value)}
-                          >
-                            <option value="">Todos los estados</option>
-                            <option value="EN_ESPERA_FACTURACION">En espera facturación</option>
-                            <option value="LLAMADO_FACTURACION">Llamado</option>
-                            <option value="FINALIZADO">Finalizado</option>
-                          </select>
+                            placeholder="Todos los estados"
+                            aria-label="Filtrar por estado"
+                            options={[
+                              { value: "", label: "Todos los estados" },
+                              { value: "EN_ESPERA_FACTURACION", label: "En espera facturación" },
+                              { value: "LLAMADO_FACTURACION", label: "Llamado" },
+                              { value: "FINALIZADO", label: "Finalizado" },
+                            ]}
+                            onChange={(v) => setEstadoFiltro(String(v))}
+                          />
                         </div>
 
                         {turnos.length === 0 && !fichasLoading ? (
@@ -675,6 +990,7 @@ export default function RecepcionPage() {
                                   <tr>
                                     <th className="whitespace-nowrap px-4 py-3">Ficha</th>
                                     <th className="whitespace-nowrap px-4 py-3">Paciente / cédula</th>
+                                    <th className="whitespace-nowrap px-4 py-3">Sala / Piso</th>
                                     <th className="whitespace-nowrap px-4 py-3">EPS</th>
                                     <th className="whitespace-nowrap px-4 py-3">Prioridad</th>
                                     <th className="whitespace-nowrap px-4 py-3">Hora</th>
@@ -685,7 +1001,7 @@ export default function RecepcionPage() {
                                 <tbody className="divide-y divide-gray-100">
                                   {fichasPaginadas.length === 0 ? (
                                     <tr>
-                                      <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
+                                      <td colSpan={8} className="px-4 py-8 text-center text-slate-500">
                                         Ningún resultado con los filtros actuales.
                                       </td>
                                     </tr>
@@ -699,6 +1015,11 @@ export default function RecepcionPage() {
                                           <h4 className="font-medium text-slate-800">{t.paciente_nombre ?? "—"}</h4>
                                           <div className="text-xs text-slate-500">{t.paciente_cedula ?? "—"}</div>
                                         </td>
+                                        <td className="px-4 py-3">
+                                          <span className="inline-flex max-w-[12rem] rounded-lg bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
+                                            {t.sala_nombre?.trim() || salaNombreById.get(t.sala_id) || "—"}
+                                          </span>
+                                        </td>
                                         <td className="px-4 py-3 text-slate-700">{t.nombre_eps}</td>
                                         <td className="px-4 py-3 text-slate-600">{t.prioridad_nombre}</td>
                                         <td className="whitespace-nowrap px-4 py-3">
@@ -706,17 +1027,28 @@ export default function RecepcionPage() {
                                         </td>
                                         <td className="px-4 py-3 text-xs text-slate-600">{t.estado}</td>
                                         <td className="px-4 py-3">
-                                          <button
-                                            type="button"
-                                            className="text-xs font-medium text-rose-600 hover:underline"
-                                            onClick={() => {
-                                              setReasignar(t);
-                                              setNuevaLetra(t.letra_id);
-                                              setNuevaPrioridad(t.prioridad_id);
-                                            }}
-                                          >
-                                            Reasignar letra
-                                          </button>
+                                          <div className="flex flex-wrap items-center gap-2">
+                                            <button
+                                              type="button"
+                                              title="Reimprimir ticket"
+                                              aria-label={`Reimprimir ticket ${t.codigo_ficha}`}
+                                              className="rounded-lg border border-gray-200 p-1.5 text-slate-500 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+                                              onClick={() => imprimirTicketTurno(t)}
+                                            >
+                                              <Printer className="h-4 w-4" aria-hidden />
+                                            </button>
+                                            <button
+                                              type="button"
+                                              className="text-xs font-medium text-rose-600 hover:underline"
+                                              onClick={() => {
+                                                setReasignar(t);
+                                                setNuevaLetra(t.letra_id);
+                                                setNuevaPrioridad(t.prioridad_id);
+                                              }}
+                                            >
+                                              Reasignar letra
+                                            </button>
+                                          </div>
                                         </td>
                                       </tr>
                                     ))
@@ -797,12 +1129,26 @@ export default function RecepcionPage() {
 
       <Modal open={!!ticket} title="Ficha generada" onClose={() => setTicket(null)} onSubmit={(e) => { e.preventDefault(); setTicket(null); }} submitLabel="Listo">
         {ticket && (
-          <div className="ticket-print text-center">
+          <div className="text-center">
             <p className="text-sm text-slate-500">Su turno</p>
             <p className="text-5xl font-black text-rose-600">{ticket.codigo_ficha}</p>
-            <p className="mt-2 text-slate-700">{ticket.nombre_eps}</p>
-            <p className="text-sm text-slate-500">{ticket.prioridad_nombre}</p>
-            <button type="button" className="mt-4 rounded-xl border border-gray-200 px-4 py-2 text-sm" onClick={() => window.print()}>
+            <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
+              <p className="font-semibold text-slate-800">{cfg?.sedeNombre ?? "—"}</p>
+              <p className="mt-0.5 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Sala / Piso destino
+              </p>
+              <p className="mt-0.5 font-medium text-rose-700">
+                {ticket.sala_nombre?.trim() || salaNombreById.get(ticket.sala_id) || "—"}
+              </p>
+            </div>
+            <p className="mt-3 font-medium text-slate-800">{ticket.nombre_eps ?? "—"}</p>
+            <p className="text-sm text-slate-500">{ticket.prioridad_nombre ?? "General"}</p>
+            <button
+              type="button"
+              className="mt-4 inline-flex items-center justify-center gap-2 rounded-xl border border-gray-200 bg-white px-4 py-2 text-sm font-medium text-slate-800 shadow-sm hover:border-rose-200 hover:bg-rose-50"
+              onClick={() => imprimirTicketTurno(ticket)}
+            >
+              <Printer className="h-4 w-4 text-rose-600" aria-hidden />
               Imprimir ticket
             </button>
           </div>
@@ -812,33 +1158,28 @@ export default function RecepcionPage() {
       <Modal open={!!reasignar} title="Reasignar EPS / Prioridad" onClose={() => setReasignar(null)} onSubmit={submitReasignar} submitLabel="Guardar">
         <label className="text-sm text-slate-600">
           Nueva letra / EPS
-          <select className={inputClass} value={nuevaLetra} onChange={(e) => setNuevaLetra(Number(e.target.value))}>
-            {letras.map((l) => (
-              <option key={l.id} value={l.id}>
-                {l.letra} — {l.nombre_eps}
-              </option>
-            ))}
-          </select>
+          <CustomSelect
+            className="mt-1"
+            value={nuevaLetra}
+            searchable
+            options={letrasCatalogo.map((l) => ({
+              value: l.id,
+              label: `${l.letra} — ${l.nombre_eps}`,
+            }))}
+            onChange={(v) => setNuevaLetra(Number(v))}
+          />
         </label>
         <label className="text-sm text-slate-600">
           Prioridad
-          <select className={inputClass} value={nuevaPrioridad} onChange={(e) => setNuevaPrioridad(Number(e.target.value))}>
-            {prioridades.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.nombre}
-              </option>
-            ))}
-          </select>
+          <CustomSelect
+            className="mt-1"
+            value={nuevaPrioridad}
+            options={prioridades.map((p) => ({ value: p.id, label: p.nombre }))}
+            onChange={(v) => setNuevaPrioridad(v === "" ? "" : Number(v))}
+          />
         </label>
       </Modal>
 
-      <style>{`
-        @media print {
-          body * { visibility: hidden; }
-          .ticket-print, .ticket-print * { visibility: visible; }
-          .ticket-print { position: absolute; left: 0; top: 0; width: 100%; padding: 2rem; }
-        }
-      `}</style>
     </div>
   );
 }
@@ -886,21 +1227,6 @@ function CedulaInput({
   );
 }
 
-function formatoSexo(sexo: string | null | undefined): string {
-  const s = (sexo ?? "").trim().toUpperCase();
-  if (s === "F") return "Femenino";
-  if (s === "M") return "Masculino";
-  if (!s) return "—";
-  return sexo!.trim();
-}
-
-function etiquetaEstadoCita(estado: string | null | undefined): string {
-  const e = (estado ?? "").trim().toUpperCase();
-  if (e === "P") return "Programada";
-  if (e === "T") return "Confirmada";
-  return estado?.trim() || "—";
-}
-
 function CncitPacienteModal({
   data,
   onClose,
@@ -910,8 +1236,6 @@ function CncitPacienteModal({
   onClose: () => void;
   onContinue: () => void;
 }) {
-  const nombre = (data.paciente_nombre ?? data.nombre_completo ?? "").trim() || "—";
-  const tipoDoc = (data.tipo_documento ?? "CC").trim();
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm"
@@ -941,50 +1265,8 @@ function CncitPacienteModal({
             ✕
           </button>
         </div>
-        <div className="space-y-4 px-5 py-4">
-          <div className="rounded-xl bg-slate-50 px-4 py-3 text-sm">
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Datos del paciente</p>
-            <p className="mt-2 text-lg font-semibold text-slate-900">{nombre}</p>
-            <p className="mt-1 text-slate-700">
-              <span className="font-medium">{tipoDoc}</span>{" "}
-              <span className="font-mono">{data.cedula}</span>
-            </p>
-            <p className="mt-1 text-slate-600">Sexo: {formatoSexo(data.sexo)}</p>
-          </div>
-          {data.citas.length > 0 && (
-            <div>
-              <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
-                Citas programadas hoy
-              </p>
-              <ul className="max-h-56 space-y-3 overflow-y-auto">
-                {data.citas.map((c, i) => (
-                  <li
-                    key={`${c.hora}-${c.medico ?? ""}-${i}`}
-                    className="rounded-xl border border-rose-100 bg-rose-50/40 px-4 py-3 text-sm"
-                  >
-                    <span className="inline-flex rounded-full bg-[#E11D48] px-3 py-1 text-sm font-bold text-white">
-                      Hora de cita: {c.hora || "—"}
-                    </span>
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      <span className="rounded-md bg-white px-2 py-0.5 text-xs font-medium text-slate-700 ring-1 ring-slate-200">
-                        {etiquetaEstadoCita(c.estado)}
-                      </span>
-                      {c.especialidad && (
-                        <span className="rounded-md bg-white px-2 py-0.5 text-xs text-slate-600 ring-1 ring-slate-200">
-                          Esp. {c.especialidad}
-                        </span>
-                      )}
-                      {c.medico && (
-                        <span className="rounded-md bg-white px-2 py-0.5 text-xs text-slate-600 ring-1 ring-slate-200">
-                          Médico {c.medico}
-                        </span>
-                      )}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
+        <div className="px-5 py-4 pt-0">
+          <PacienteConsultaCncitPanel data={data} showTopDivider={false} />
         </div>
         <div className="border-t border-gray-100 px-5 py-4">
           <button

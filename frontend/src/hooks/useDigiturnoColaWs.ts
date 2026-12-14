@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-const BACKOFF_MS = [1_500, 3_000, 5_000] as const;
 const FALLBACK_POLL_MS = 20_000;
+const BACKOFF_INITIAL_MS = 1_500;
+const BACKOFF_MAX_MS = 15_000;
 
 export type DigiturnoColaWsStatus = "idle" | "connecting" | "open" | "reconnecting";
 
 export interface DigiturnoColaWsEvent {
   type: string;
+  sede_id?: number;
   sala_id?: number;
   action?: string;
   codigo_ficha?: string;
@@ -18,7 +20,9 @@ function wsUrl(salaId: number, token: string): string {
   return `${proto}://${window.location.host}/ws/digiturno/salas/${salaId}?${params.toString()}`;
 }
 
-/** WebSocket resiliente para cola Digiturno en recepción / facturación. */
+/**
+ * Un único WebSocket de cola Digiturno (facturación). Recepción no debe usar este hook.
+ */
 export function useDigiturnoColaWs(
   salaId: number | null,
   token: string | null,
@@ -29,125 +33,148 @@ export function useDigiturnoColaWs(
   const onColaRef = useRef(onColaActualizada);
   onColaRef.current = onColaActualizada;
 
-  const wsRef = useRef<WebSocket | null>(null);
-  const retryRef = useRef(0);
-  const reconnectTimerRef = useRef<number | undefined>(undefined);
-  const pollTimerRef = useRef<number | undefined>(undefined);
-  const mountedRef = useRef(true);
-
-  const clearReconnect = useCallback(() => {
-    if (reconnectTimerRef.current !== undefined) {
-      window.clearTimeout(reconnectTimerRef.current);
-      reconnectTimerRef.current = undefined;
-    }
-  }, []);
-
-  const clearPoll = useCallback(() => {
-    if (pollTimerRef.current !== undefined) {
-      window.clearInterval(pollTimerRef.current);
-      pollTimerRef.current = undefined;
-    }
-  }, []);
-
-  const handleColaMessage = useCallback((msg: DigiturnoColaWsEvent) => {
-    if (msg.type === "digiturno_cola_actualizada" || msg.type === "digiturno_llamado") {
-      onColaRef.current(msg);
-    }
-  }, []);
-
   useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
+    let isMounted = true;
+    let ws: WebSocket | null = null;
+    let reconnectTimer: number | null = null;
+    let pollTimer: number | null = null;
+    let retryDelay = BACKOFF_INITIAL_MS;
+
+    const clearReconnect = () => {
+      if (reconnectTimer != null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
     };
-  }, []);
 
-  useEffect(() => {
-    if (!enabled || !salaId || !token) {
-      setStatus("idle");
+    const clearPoll = () => {
+      if (pollTimer != null) {
+        window.clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    };
+
+    const scheduleReconnect = (connect: () => void) => {
+      if (!isMounted || !token) return;
       clearReconnect();
-      clearPoll();
-      wsRef.current?.close();
-      wsRef.current = null;
-      return;
-    }
+      const delay = retryDelay;
+      retryDelay = Math.min(retryDelay * 2, BACKOFF_MAX_MS);
+      reconnectTimer = window.setTimeout(connect, delay);
+    };
 
     const connect = () => {
-      if (!mountedRef.current) return;
-      clearPoll();
-      wsRef.current?.close();
-      setStatus(retryRef.current === 0 ? "connecting" : "reconnecting");
+      if (!isMounted || !enabled || salaId == null || !token) return;
 
-      const ws = new WebSocket(wsUrl(salaId, token));
-      wsRef.current = ws;
+      if (ws) {
+        ws.onopen = null;
+        ws.onmessage = null;
+        ws.onclose = null;
+        ws.onerror = null;
+        ws.close();
+        ws = null;
+      }
+
+      setStatus(retryDelay === BACKOFF_INITIAL_MS ? "connecting" : "reconnecting");
+
+      ws = new WebSocket(wsUrl(salaId, token));
 
       ws.onopen = () => {
-        if (!mountedRef.current) return;
-        retryRef.current = 0;
+        if (!isMounted) return;
+        retryDelay = BACKOFF_INITIAL_MS;
         setStatus("open");
-        clearPoll();
       };
 
       ws.onmessage = (ev) => {
+        if (!isMounted) return;
         try {
           const msg = JSON.parse(String(ev.data)) as DigiturnoColaWsEvent & { type?: string };
           if (!msg?.type || msg.type === "ping" || msg.type === "pong" || msg.type === "digiturno_ws_ready") {
-            if (msg.type === "ping") {
+            if (msg.type === "ping" && ws?.readyState === WebSocket.OPEN) {
               ws.send(JSON.stringify({ type: "pong" }));
             }
             return;
           }
-          handleColaMessage(msg);
+          if (msg.type === "digiturno_cola_actualizada" || msg.type === "digiturno_llamado") {
+            onColaRef.current(msg);
+          }
         } catch {
           /* ignore */
         }
       };
 
       ws.onclose = () => {
-        if (!mountedRef.current) return;
+        if (!isMounted) return;
+        if (ws) {
+          ws.onopen = null;
+          ws.onmessage = null;
+          ws.onclose = null;
+          ws.onerror = null;
+          ws = null;
+        }
+        if (!enabled || salaId == null || !token) {
+          setStatus("idle");
+          return;
+        }
         setStatus("reconnecting");
-        clearPoll();
-        pollTimerRef.current = window.setInterval(() => {
-          onColaRef.current({ type: "digiturno_cola_actualizada", sala_id: salaId });
-        }, FALLBACK_POLL_MS);
-
-        const delay = BACKOFF_MS[Math.min(retryRef.current, BACKOFF_MS.length - 1)];
-        retryRef.current += 1;
-        clearReconnect();
-        reconnectTimerRef.current = window.setTimeout(connect, delay);
+        scheduleReconnect(connect);
       };
 
       ws.onerror = () => {
-        ws.close();
+        ws?.close();
       };
     };
 
+    if (!enabled || salaId == null || !token) {
+      setStatus("idle");
+      return () => {
+        isMounted = false;
+        clearReconnect();
+        clearPoll();
+      };
+    }
+
+    retryDelay = BACKOFF_INITIAL_MS;
     connect();
 
+    pollTimer = window.setInterval(() => {
+      if (!isMounted) return;
+      onColaRef.current({ type: "digiturno_cola_actualizada", sala_id: salaId });
+    }, FALLBACK_POLL_MS);
+
     const onVisibility = () => {
-      if (document.visibilityState === "visible") {
-        onColaRef.current({ type: "digiturno_cola_actualizada", sala_id: salaId });
-        if (wsRef.current?.readyState !== WebSocket.OPEN) {
-          clearReconnect();
-          connect();
-        }
+      if (!isMounted || document.visibilityState !== "visible") return;
+      onColaRef.current({ type: "digiturno_cola_actualizada", sala_id: salaId });
+      if (ws?.readyState !== WebSocket.OPEN) {
+        clearReconnect();
+        retryDelay = BACKOFF_INITIAL_MS;
+        connect();
       }
     };
-    const onFocus = () => onColaRef.current({ type: "digiturno_cola_actualizada", sala_id: salaId });
+
+    const onFocus = () => {
+      if (!isMounted) return;
+      onColaRef.current({ type: "digiturno_cola_actualizada", sala_id: salaId });
+    };
 
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("focus", onFocus);
 
     return () => {
-      mountedRef.current = false;
+      isMounted = false;
       clearReconnect();
       clearPoll();
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("focus", onFocus);
-      wsRef.current?.close();
-      wsRef.current = null;
+      if (ws) {
+        ws.onopen = null;
+        ws.onmessage = null;
+        ws.onclose = null;
+        ws.onerror = null;
+        ws.close();
+        ws = null;
+      }
     };
-  }, [salaId, token, enabled, clearReconnect, clearPoll, handleColaMessage]);
+  }, [salaId, token, enabled]);
 
   return { status };
 }

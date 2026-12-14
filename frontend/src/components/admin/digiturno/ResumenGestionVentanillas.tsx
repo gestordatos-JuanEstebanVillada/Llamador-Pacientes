@@ -1,4 +1,10 @@
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
+
+import {
+  ListaItemsSalaColapsable,
+  salaKeyFor,
+  useSalasExpandidas,
+} from "./salaListaColapsable";
 import { motion } from "framer-motion";
 import {
   ArrowRight,
@@ -53,6 +59,7 @@ export function ResumenGestionVentanillas({
   onEditVentanilla,
   onDeleteVentanilla,
   onVerTodosLosPisos,
+  expandSalaPulse,
 }: {
   sedes: Sede[];
   salas: Sala[];
@@ -63,7 +70,14 @@ export function ResumenGestionVentanillas({
   onEditVentanilla: (v: DigiturnoVentanilla) => void;
   onDeleteVentanilla: (v: DigiturnoVentanilla) => void;
   onVerTodosLosPisos: () => void;
+  /** Al crear ventanilla, despliega la sala destino. */
+  expandSalaPulse?: { key: string } | null;
 }) {
+  const { salasExpandidas, toggleExpandirSala, expandirSala } = useSalasExpandidas(sedeId, salaId);
+
+  useEffect(() => {
+    if (expandSalaPulse?.key) expandirSala(expandSalaPulse.key);
+  }, [expandSalaPulse, expandirSala]);
   const salasEnAlcance = useMemo(() => {
     let scoped = sedeId === "" ? salas : salas.filter((s) => s.sede_id === sedeId);
     scoped = scoped.filter((s) => s.activo);
@@ -215,14 +229,18 @@ export function ResumenGestionVentanillas({
                   {vs.length === 0 ? (
                     <p className="text-sm text-slate-500">No hay ventanillas activas en este piso.</p>
                   ) : (
-                    <div className="space-y-2">
-                      {vs.map((v) => {
+                    <ListaItemsSalaColapsable
+                      items={vs}
+                      itemKey={(v) => v.id}
+                      estaExpandida={Boolean(salasExpandidas[salaKeyFor(sede.id, sala.id)])}
+                      onToggleExpand={() => toggleExpandirSala(salaKeyFor(sede.id, sala.id))}
+                      labelMas={(ocultos) =>
+                        `Ver ${ocultos} ${ocultos === 1 ? "ventanilla más" : "ventanillas más"}`
+                      }
+                      renderItem={(v) => {
                         const ocup = ventanillaOcupada(v);
                         return (
-                          <div
-                            key={v.id}
-                            className="flex items-center gap-2 rounded-xl border border-slate-200/90 bg-white px-3.5 py-2.5 text-sm"
-                          >
+                          <div className="flex items-center gap-2 rounded-xl border border-slate-200/90 bg-white px-3.5 py-2.5 text-sm">
                             <LayoutGrid className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden />
                             <span className="min-w-0 flex-1 font-medium text-slate-800">
                               Ventanilla {v.numero}
@@ -253,8 +271,8 @@ export function ResumenGestionVentanillas({
                             </button>
                           </div>
                         );
-                      })}
-                    </div>
+                      }}
+                    />
                   )}
                 </div>
               ))}

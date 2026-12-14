@@ -1,8 +1,8 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { Building2, Layers, Stethoscope } from "lucide-react";
-import { Link, Navigate, useNavigate } from "react-router-dom";
+import { Navigate, useNavigate } from "react-router-dom";
 
-import { BrandLogo } from "../../components/BrandLogo";
+import { MedicoPanelHeader } from "../../components/medico/MedicoPanelHeader";
 import { LocationSelect, type LocationSelectOption } from "../../components/ui/LocationSelect";
 import {
   type MedicoStoredConfig,
@@ -10,11 +10,13 @@ import {
   saveMedicoConfig,
 } from "../../constants/storage";
 import { useAuth } from "../../context/AuthContext";
+import { useMedicoNombre } from "../../hooks/useMedicoNombre";
 import { api } from "../../lib/api";
 import type { Consultorio, Sala, Sede } from "../../types";
 
 export default function MedicoSetupPage() {
   const { token, rol, username, logout, isAuthenticated } = useAuth();
+  const medicoNombre = useMedicoNombre();
   const navigate = useNavigate();
   const [sedes, setSedes] = useState<Sede[]>([]);
   const [salas, setSalas] = useState<Sala[]>([]);
@@ -27,7 +29,10 @@ export default function MedicoSetupPage() {
 
   useEffect(() => {
     if (!token) return;
-    api.getSedes(token).then(setSedes).catch(() => setError("No se pudieron cargar sedes"));
+    api
+      .getSedes(token)
+      .then((rows) => setSedes(rows as Sede[]))
+      .catch(() => setError("No se pudieron cargar sedes"));
     const cfg = loadMedicoConfig();
     if (cfg) {
       setSedeId(cfg.sedeId);
@@ -41,7 +46,10 @@ export default function MedicoSetupPage() {
       setSalas([]);
       return;
     }
-    api.getSalas(token, sedeId).then(setSalas).catch(() => setError("No se pudieron cargar salas"));
+    api
+      .getSalas(token, sedeId)
+      .then((rows) => setSalas(rows as Sala[]))
+      .catch(() => setError("No se pudieron cargar salas"));
   }, [token, sedeId]);
 
   useEffect(() => {
@@ -51,7 +59,7 @@ export default function MedicoSetupPage() {
     }
     api
       .getConsultorios(token, salaId)
-      .then(setConsultorios)
+      .then((rows) => setConsultorios(rows as Consultorio[]))
       .catch(() => setError("Error consultorios"));
   }, [token, salaId]);
 
@@ -115,25 +123,13 @@ export default function MedicoSetupPage() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800">
-      <header className="bg-white border-b border-gray-200 px-6 py-4 flex justify-between items-center shadow-sm">
-        <div className="flex items-center gap-4">
-          <BrandLogo className="h-10 w-auto" />
-          <div>
-            <h1 className="text-lg font-semibold text-slate-800">Configuración médico</h1>
-            <p className="text-sm text-gray-500">{username}</p>
-          </div>
-        </div>
-        <div className="flex gap-3 text-sm">
-          {rol === "ADMIN" && (
-            <Link to="/admin" className="text-rose-600 hover:text-rose-700 hover:underline">
-              Admin
-            </Link>
-          )}
-          <button type="button" onClick={logout} className="text-gray-500 hover:text-gray-800">
-            Cerrar sesión
-          </button>
-        </div>
-      </header>
+      <MedicoPanelHeader
+        title="Configuración médico"
+        medicoNombre={medicoNombre}
+        username={username}
+        rol={rol}
+        onLogout={logout}
+      />
       <main className="max-w-xl mx-auto p-6">
         <form
           onSubmit={onSave}

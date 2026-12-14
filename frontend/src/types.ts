@@ -31,6 +31,7 @@ export interface TokenResponse {
   rol: Rol;
   username: string;
   medico_id: number | null;
+  medico_nombre?: string | null;
 }
 
 export interface CurrentCall {
@@ -254,6 +255,13 @@ export interface DigiturnoLetra {
   sede_nombre?: string;
 }
 
+export interface DigiturnoRecepcionLetrasDisponibles {
+  sede_id: number;
+  sala_id: number;
+  letras: DigiturnoLetraMini[];
+  sin_asignacion: boolean;
+}
+
 export interface DigiturnoLetraMini {
   id: number;
   letra: string;
@@ -270,6 +278,36 @@ export interface DigiturnoVentanillaAsignacion {
 export interface DigiturnoAsignacionVentanillas {
   letras_catalogo: DigiturnoLetraMini[];
   ventanillas: DigiturnoVentanillaAsignacion[];
+}
+
+export interface DigiturnoRecepcionAsignacion {
+  id: number;
+  numero: string;
+  nombre?: string;
+  descripcion?: string | null;
+  letras_asignadas: DigiturnoLetraMini[];
+}
+
+export interface DigiturnoAsignacionRecepciones {
+  letras_catalogo: DigiturnoLetraMini[];
+  recepciones: DigiturnoRecepcionAsignacion[];
+}
+
+export interface DigiturnoRecepcionPuesto {
+  id: number;
+  sala_id: number;
+  nombre: string;
+  activo: boolean;
+  descripcion?: string | null;
+  letras_asignadas?: DigiturnoLetraMini[];
+  usuario_actual_username?: string | null;
+  ocupada?: boolean;
+}
+
+export interface DigiturnoRecepcionOperativa {
+  sede_id: number;
+  sala_id: number;
+  puestos: DigiturnoRecepcionPuesto[];
 }
 
 export interface DigiturnoVentanillaResumenAsignacion {
@@ -305,6 +343,38 @@ export interface DigiturnoAsignacionResumenTotales {
 export interface DigiturnoAsignacionResumen {
   totales: DigiturnoAsignacionResumenTotales;
   sedes: DigiturnoSedeAsignacionResumen[];
+}
+
+export interface DigiturnoRecepcionResumenAsignacion {
+  id: number;
+  nombre: string;
+  letras: DigiturnoLetraMini[];
+}
+
+export interface DigiturnoSalaRecepcionResumen {
+  sala_id: number;
+  sala_nombre: string;
+  letras: DigiturnoLetraMini[];
+  tiene_letras: boolean;
+}
+
+export interface DigiturnoSedeRecepcionResumen {
+  sede_id: number;
+  sede_nombre: string;
+  salas: DigiturnoSalaRecepcionResumen[];
+}
+
+export interface DigiturnoAsignacionRecepcionesResumenTotales {
+  total_sedes: number;
+  total_salas: number;
+  salas_con_letras: number;
+  salas_sin_letras: number;
+  total_letras_activas: number;
+}
+
+export interface DigiturnoAsignacionRecepcionesResumen {
+  totales: DigiturnoAsignacionRecepcionesResumenTotales;
+  sedes: DigiturnoSedeRecepcionResumen[];
 }
 
 export interface DigiturnoColaFacturacion {
@@ -363,6 +433,7 @@ export interface DigiturnoTurno {
   ventanilla_numero?: string | null;
   minutos_espera?: number | null;
   observaciones?: string | null;
+  sala_nombre?: string;
 }
 
 export interface CitaCncitConsulta {
@@ -370,6 +441,9 @@ export interface CitaCncitConsulta {
   estado?: string | null;
   medico?: string | null;
   especialidad?: string | null;
+  medico_nombre?: string | null;
+  especialidad_nombre?: string | null;
+  citres?: string | null;
   fecha?: string;
   servicio?: string | null;
 }
@@ -381,6 +455,7 @@ export interface PacienteDigiturnoConsulta {
   paciente_nombre?: string | null;
   nombre_completo: string | null;
   sexo?: string | null;
+  eps?: string | null;
   citas: CitaCncitConsulta[];
   tiene_cita_hoy?: boolean;
   detalle_cita?: { hora?: string; estado?: string; nombre?: string } | null;
@@ -406,6 +481,200 @@ export interface PantallaDigiturnoEstado {
   en_espera_count: number;
 }
 
+export interface DigiturnoTrazabilidadKpis {
+  total_fichas_emitidas: number;
+  total_llamados_medico: number;
+  promedio_recepcion_facturacion_seg: number | null;
+  promedio_facturacion_medico_seg: number | null;
+  promedio_total_seg: number | null;
+}
+
+export interface DigiturnoTrazabilidadPorDia {
+  fecha: string;
+  pacientes: number;
+  promedio_recepcion_facturacion_seg: number | null;
+  promedio_facturacion_medico_seg: number | null;
+  promedio_total_seg: number | null;
+}
+
+export interface DigiturnoTrazabilidadPorMedico {
+  medico_id: number | null;
+  medico_nombre: string;
+  usuario_username: string | null;
+  idemed: string | null;
+  sede_nombre: string | null;
+  pacientes_llamados: number;
+  promedio_espera_fact_medico_seg: number | null;
+  min_espera_fact_medico_seg: number | null;
+  max_espera_fact_medico_seg: number | null;
+}
+
+export interface DigiturnoTrazabilidadResumen {
+  fecha_inicio: string;
+  fecha_fin: string;
+  kpis: DigiturnoTrazabilidadKpis;
+  por_dia: DigiturnoTrazabilidadPorDia[];
+  por_medico: DigiturnoTrazabilidadPorMedico[];
+}
+
+export interface DigiturnoTrazabilidadPaciente {
+  turno_id: number;
+  ficha: string;
+  paciente_nombre: string | null;
+  cedula: string;
+  sede_nombre: string;
+  sala_nombre?: string;
+  letra?: string;
+  eps_nombre?: string;
+  prioridad_nombre?: string;
+  ventanilla_nombre?: string | null;
+  recepcionista_usuario?: string | null;
+  recepcionista_nombre?: string | null;
+  facturador_usuario?: string | null;
+  facturador_nombre?: string | null;
+  consultorio_nombre?: string | null;
+  hora_recepcion: string | null;
+  hora_facturacion: string | null;
+  hora_inicio_facturacion?: string | null;
+  hora_fin_facturacion?: string | null;
+  hora_fin_atencion?: string | null;
+  demora_recepcion_facturacion_seg: number | null;
+  tiempo_atencion_facturacion_seg?: number | null;
+  medico_id: number | null;
+  medico_nombre: string | null;
+  hora_llamado_medico: string | null;
+  demora_facturacion_medico_seg: number | null;
+  tiempo_total_seg: number | null;
+  tiempo_total_ciclo_seg?: number | null;
+  estado_trazabilidad: string;
+}
+
+export interface DigiturnoTrazabilidadPacientesPage {
+  page: number;
+  page_size: number;
+  total_records: number;
+  total_pages: number;
+  data: DigiturnoTrazabilidadPaciente[];
+  /** Alias de `data` (API). */
+  items?: DigiturnoTrazabilidadPaciente[];
+  /** Alias de `total_records` (API). */
+  total?: number;
+}
+
+export interface FacturacionEstadoConexion {
+  desconectado: boolean;
+  motivo: string | null;
+  hora_inicio: string | null;
+  ventanilla_id: number | null;
+  sede_id: number | null;
+  sala_id: number | null;
+}
+
+export interface ProduccionFacturacionDesconexionDetalle {
+  id: number;
+  motivo: string | null;
+  ventanilla: string;
+  sede: string;
+  hora_inicio: string | null;
+  hora_fin: string | null;
+  duracion_seg: number | null;
+  duracion_texto: string | null;
+  en_curso: boolean;
+}
+
+export interface ProduccionFacturacionHoraRow {
+  hora: string;
+  llamados: number;
+  facturados: number;
+}
+
+export interface ProduccionFacturacionUbicacionRow {
+  sede_id?: number | null;
+  sede_nombre: string;
+  sala_id?: number | null;
+  sala_nombre: string;
+  ventanilla_id?: number | null;
+  ventanilla_numero?: string | null;
+  ventanilla?: string | null;
+  llamados: number;
+  facturados: number;
+  no_presentados: number;
+  tiempo_productivo_seg: number;
+}
+
+export interface ProduccionFacturacionTurnoDetalle {
+  turno_id: number;
+  ficha: string;
+  paciente_nombre: string | null;
+  cedula: string;
+  sede: string;
+  sala: string;
+  ventanilla: string | null;
+  letra: string;
+  hora_recepcion: string | null;
+  hora_llamado: string | null;
+  hora_fin_facturacion: string | null;
+  duracion_atencion_seg: number | null;
+  llamados_turno: number;
+  estado: string;
+}
+
+export interface ProduccionFacturacionFacturadorRow {
+  usuario_id: number;
+  username: string;
+  nombre_completo: string;
+  activo: boolean;
+  sedes_operadas: string[];
+  ventanillas_operadas: string[];
+  ubicacion_principal?: ProduccionFacturacionUbicacionRow | null;
+  ubicaciones?: ProduccionFacturacionUbicacionRow[];
+  pacientes_llamados: number;
+  total_llamados: number;
+  rellamados: number;
+  facturados: number;
+  no_presentados: number;
+  tasa_efectividad_pct: number;
+  tiempo_promedio_atencion_seg: number | null;
+  tiempo_promedio_atencion_texto: string | null;
+  tiempo_total_productivo_seg: number;
+  tiempo_total_productivo_texto: string;
+  tiempo_promedio_espera_seg: number | null;
+  tiempo_promedio_espera_texto: string | null;
+  primer_llamado: string | null;
+  ultimo_llamado: string | null;
+  duracion_jornada_seg: number | null;
+  ritmo_pacientes_hora: number;
+  cantidad_desconexiones: number;
+  tiempo_total_desconexion_seg: number;
+  tiempo_total_desconexion_texto: string;
+  tiempo_efectivo_operacion_seg: number | null;
+  tiempo_efectivo_operacion_texto: string | null;
+  distribucion_horaria: ProduccionFacturacionHoraRow[];
+  turnos_detalle: ProduccionFacturacionTurnoDetalle[];
+  desconexiones_detalle: ProduccionFacturacionDesconexionDetalle[];
+}
+
+export interface ProduccionFacturacionKpis {
+  total_facturadores: number;
+  facturadores_activos: number;
+  total_llamados_global: number;
+  total_rellamados_global: number;
+  total_facturados_global: number;
+  total_no_presentados_global: number;
+  promedio_atencion_global_seg: number | null;
+  ritmo_promedio_global: number;
+  total_desconexiones_global: number;
+  tiempo_total_desconexion_global_seg: number;
+}
+
+export interface ProduccionFacturacionResponse {
+  fecha_inicio: string;
+  fecha_fin: string;
+  timezone: string;
+  kpis: ProduccionFacturacionKpis;
+  facturadores: ProduccionFacturacionFacturadorRow[];
+}
+
 export interface DigiturnoEstadisticas {
   fecha_inicio: string;
   fecha_fin: string;
@@ -420,8 +689,15 @@ export interface DigiturnoEstadisticas {
   promedio_ciclo_total_min: number | null;
   por_letra: { etiqueta?: string; detalle?: string; total?: number }[];
   por_prioridad: { etiqueta?: string; total?: number }[];
-  por_ventanilla: { etiqueta?: string; total?: number }[];
-  por_hora: { etiqueta?: string; total?: number }[];
+  por_ventanilla: {
+    ventanilla_id?: number;
+    ventanilla?: string;
+    etiqueta?: string;
+    sede?: string;
+    sala?: string;
+    total?: number;
+  }[];
+  por_hora: { hora?: number; etiqueta?: string; total?: number }[];
 }
 
 export interface ScreenStatusEvent {
@@ -432,6 +708,31 @@ export interface ScreenStatusEvent {
 }
 
 export type MedicoWsMessage = ScreenStatusEvent | { type: "ping" } | { type: "pong" };
+
+export interface AdminCitaHoyRow {
+  hora: string;
+  paciente: string;
+  documento: string | null;
+  eps: string | null;
+  servicio: string | null;
+  estado_cita: string;
+  llamado_hoy: boolean;
+  hora_llamado: string | null;
+  pactid?: string | null;
+  citcar?: string | null;
+}
+
+export interface AdminAgendaHoy {
+  fecha: string;
+  medico_nombre: string;
+  username: string;
+  consultorio_numero: string | null;
+  consultorio_descripcion: string | null;
+  total: number;
+  llamadas_o_atendidas: number;
+  pendientes: number;
+  citas: AdminCitaHoyRow[];
+}
 
 export interface ConsultorioEnVivoRow {
   consultorio_id: number;

@@ -72,7 +72,7 @@ export const api = {
     }),
 
   me: (token: string) =>
-    apiFetch("/api/auth/me", { headers: authHeaders(token) }),
+    apiFetch<import("../types").Usuario>("/api/auth/me", { headers: authHeaders(token) }),
 
   getSedes: (token: string) =>
     apiFetch("/api/locations/sedes", { headers: authHeaders(token) }),
@@ -86,7 +86,7 @@ export const api = {
     }),
 
   createCall: (token: string, consultorioId: number, pacienteNombre: string) =>
-    apiFetch("/api/calls", {
+    apiFetch<import("../types").CurrentCall>("/api/calls", {
       method: "POST",
       headers: authHeaders(token),
       body: JSON.stringify({ consultorio_id: consultorioId, paciente_nombre: pacienteNombre }),
@@ -331,15 +331,16 @@ export const api = {
     deleteUsuario: (token: string, id: number) =>
       apiFetch(`/api/admin/usuarios/${id}`, { method: "DELETE", headers: authHeaders(token) }),
 
-    listUsuariosPorRol: (token: string, rol: string) =>
+    listUsuariosPorRol: (token: string, rol: string, contexto: "LLAMADOR" | "DIGITURNO" = "LLAMADOR") =>
       apiFetch<import("../types").UsuarioFiltroOption[]>(
-        `/api/admin/usuarios-por-rol?rol=${encodeURIComponent(rol)}`,
+        `/api/admin/usuarios-por-rol?rol=${encodeURIComponent(rol)}&contexto=${contexto}`,
         { headers: authHeaders(token) },
       ),
 
     listAuditoria: (
       token: string,
       params?: {
+        contexto?: "LLAMADOR" | "DIGITURNO";
         rol?: string;
         usuarioId?: number;
         fechaInicio?: string;
@@ -349,6 +350,7 @@ export const api = {
       },
     ) => {
       const qs = new URLSearchParams();
+      if (params?.contexto) qs.set("contexto", params.contexto);
       if (params?.rol) qs.set("rol", params.rol);
       if (params?.usuarioId != null) qs.set("usuario_id", String(params.usuarioId));
       if (params?.fechaInicio) qs.set("fecha_inicio", params.fechaInicio);
@@ -366,6 +368,15 @@ export const api = {
       apiFetch<import("../types").ConsultoriosEnVivoResponse>("/api/admin/consultorios/en-vivo", {
         headers: authHeaders(token),
       }),
+
+    getAgendaHoyMedico: (token: string, usuario: string, consultorioId?: number) => {
+      const qs = new URLSearchParams({ usuario });
+      if (consultorioId != null) qs.set("consultorio_id", String(consultorioId));
+      return apiFetch<import("../types").AdminAgendaHoy>(
+        `/api/admin/ocupacion-vivo/agenda-hoy?${qs.toString()}`,
+        { headers: authHeaders(token) },
+      );
+    },
   },
 
   postMedicoPresencia: (
@@ -545,11 +556,48 @@ export const api = {
         headers: authHeaders(token),
       }),
 
-    getCola: (token: string, salaId: number, ventanillaId?: number) => {
-      const q =
-        ventanillaId != null ? `?${new URLSearchParams({ ventanilla_id: String(ventanillaId) })}` : "";
+    getEstadoConexionFacturacion: (token: string, ventanillaId: number) =>
+      apiFetch<import("../types").FacturacionEstadoConexion>(
+        `/api/digiturno/facturacion/estado-conexion?ventanilla_id=${ventanillaId}`,
+        { headers: authHeaders(token) },
+      ),
+
+    setEstadoConexionFacturacion: (
+      token: string,
+      body: {
+        ventanillaId: number;
+        sedeId: number;
+        salaId: number;
+        desconectado: boolean;
+        motivo?: string;
+      },
+    ) =>
+      apiFetch<import("../types").FacturacionEstadoConexion>(
+        `/api/digiturno/facturacion/estado-conexion`,
+        {
+          method: "POST",
+          headers: { ...authHeaders(token), "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ventanilla_id: body.ventanillaId,
+            sede_id: body.sedeId,
+            sala_id: body.salaId,
+            desconectado: body.desconectado,
+            motivo: body.motivo,
+          }),
+        },
+      ),
+
+    desconectarFacturacion: (token: string) =>
+      apiFetch(`/api/digiturno/facturacion/desconectar`, {
+        method: "POST",
+        headers: authHeaders(token),
+      }),
+
+    getCola: (token: string, sedeId: number, salaId: number, ventanillaId?: number) => {
+      const qs = new URLSearchParams({ sede_id: String(sedeId) });
+      if (ventanillaId != null) qs.set("ventanilla_id", String(ventanillaId));
       return apiFetch<import("../types").DigiturnoColaFacturacion>(
-        `/api/digiturno/cola/${salaId}${q}`,
+        `/api/digiturno/cola/${salaId}?${qs}`,
         { headers: authHeaders(token) },
       );
     },
@@ -593,6 +641,135 @@ export const api = {
         headers: authHeaders(token),
       }),
 
+    listRecepciones: (
+      token: string,
+      params?: { sedeId?: number; salaId?: number; soloActivas?: boolean },
+    ) => {
+      const qs = new URLSearchParams();
+      if (params?.sedeId != null) qs.set("sede_id", String(params.sedeId));
+      if (params?.salaId != null) qs.set("sala_id", String(params.salaId));
+      if (params?.soloActivas != null) qs.set("solo_activas", params.soloActivas ? "true" : "false");
+      const q = qs.toString();
+      return apiFetch<import("../types").DigiturnoRecepcionPuesto[]>(
+        `/api/digiturno/admin/recepciones${q ? `?${q}` : ""}`,
+        { headers: authHeaders(token) },
+      );
+    },
+
+    createRecepcion: (
+      token: string,
+      body: { sala_id: number; nombre: string; activo?: boolean },
+    ) =>
+      apiFetch<import("../types").DigiturnoRecepcionPuesto>("/api/digiturno/admin/recepciones", {
+        method: "POST",
+        headers: authHeaders(token),
+        body: JSON.stringify(body),
+      }),
+
+    updateRecepcion: (token: string, id: number, body: unknown) =>
+      apiFetch<import("../types").DigiturnoRecepcionPuesto>(`/api/digiturno/admin/recepciones/${id}`, {
+        method: "PUT",
+        headers: authHeaders(token),
+        body: JSON.stringify(body),
+      }),
+
+    deleteRecepcion: (token: string, id: number) =>
+      apiFetch(`/api/digiturno/admin/recepciones/${id}`, {
+        method: "DELETE",
+        headers: authHeaders(token),
+      }),
+
+    getAsignacionRecepciones: (token: string, sedeId: number, salaId: number) => {
+      const q = new URLSearchParams({ sede_id: String(sedeId), sala_id: String(salaId) });
+      return apiFetch<import("../types").DigiturnoAsignacionRecepciones>(
+        `/api/digiturno/admin/asignacion-recepciones?${q}`,
+        { headers: authHeaders(token) },
+      );
+    },
+
+    asignarLetrasRecepcion: (
+      token: string,
+      recepcionId: number,
+      body: { letra_id?: number; letra_ids?: number[] },
+    ) =>
+      apiFetch(`/api/digiturno/admin/recepciones/${recepcionId}/letras`, {
+        method: "POST",
+        headers: { ...authHeaders(token), "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+
+    quitarLetraRecepcion: (token: string, recepcionId: number, letraId: number) =>
+      apiFetch(`/api/digiturno/admin/recepciones/${recepcionId}/letras/${letraId}`, {
+        method: "DELETE",
+        headers: authHeaders(token),
+      }),
+
+    limpiarLetrasRecepcion: (token: string, recepcionId: number) =>
+      apiFetch(`/api/digiturno/admin/recepciones/${recepcionId}/letras`, {
+        method: "DELETE",
+        headers: authHeaders(token),
+      }),
+
+    getRecepcionLetrasDisponibles: (token: string, sedeId: number, salaId: number) => {
+      const q = new URLSearchParams({
+        sede_id: String(sedeId),
+        sala_id: String(salaId),
+      });
+      return apiFetch<import("../types").DigiturnoRecepcionLetrasDisponibles>(
+        `/api/digiturno/recepcion/letras-disponibles?${q}`,
+        { headers: authHeaders(token) },
+      );
+    },
+
+    asignarLetraSalaRecepcion: (
+      token: string,
+      salaId: number,
+      body: { letra_id?: number; letra_ids?: number[] },
+    ) =>
+      apiFetch(`/api/digiturno/admin/salas/${salaId}/letras`, {
+        method: "POST",
+        headers: { ...authHeaders(token), "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+
+    quitarLetraSalaRecepcion: (token: string, salaId: number, letraId: number) =>
+      apiFetch(`/api/digiturno/admin/salas/${salaId}/letras/${letraId}`, {
+        method: "DELETE",
+        headers: authHeaders(token),
+      }),
+
+    limpiarLetrasSalaRecepcion: (token: string, salaId: number) =>
+      apiFetch(`/api/digiturno/admin/salas/${salaId}/letras`, {
+        method: "DELETE",
+        headers: authHeaders(token),
+      }),
+
+    getRecepcionPuestosOperativos: (token: string, sedeId: number, salaId: number) => {
+      const q = new URLSearchParams({ sede_id: String(sedeId), sala_id: String(salaId) });
+      return apiFetch<import("../types").DigiturnoRecepcionOperativa>(
+        `/api/digiturno/recepcion/puestos?${q}`,
+        { headers: authHeaders(token) },
+      );
+    },
+
+    ocuparRecepcionPuesto: (token: string, recepcionId: number) =>
+      apiFetch<import("../types").DigiturnoRecepcionPuesto>(
+        `/api/digiturno/recepcion/puestos/${recepcionId}/ocupar`,
+        { method: "POST", headers: authHeaders(token) },
+      ),
+
+    desconectarRecepcion: (token: string) =>
+      apiFetch(`/api/digiturno/recepcion/desconectar`, {
+        method: "POST",
+        headers: authHeaders(token),
+      }),
+
+    liberarRecepcionPuesto: (token: string, recepcionId: number) =>
+      apiFetch<import("../types").DigiturnoRecepcionPuesto>(
+        `/api/digiturno/recepcion/puestos/${recepcionId}/liberar`,
+        { method: "POST", headers: authHeaders(token) },
+      ),
+
     getTurnoActivoVentanilla: (token: string, ventanillaId: number) =>
       apiFetch<import("../types").DigiturnoTurno | null>(
         `/api/digiturno/ventanillas/${ventanillaId}/turno-activo`,
@@ -615,6 +792,13 @@ export const api = {
 
     llamarTurno: (token: string, turnoId: number, ventanillaId: number) =>
       apiFetch<import("../types").DigiturnoTurno>(`/api/digiturno/turnos/${turnoId}/llamar`, {
+        method: "POST",
+        headers: authHeaders(token),
+        body: JSON.stringify({ ventanilla_id: ventanillaId }),
+      }),
+
+    rellamarTurnoEnTv: (token: string, turnoId: number, ventanillaId: number) =>
+      apiFetch<import("../types").DigiturnoTurno>(`/api/digiturno/turnos/${turnoId}/rellamar-tv`, {
         method: "POST",
         headers: authHeaders(token),
         body: JSON.stringify({ ventanilla_id: ventanillaId }),
@@ -681,6 +865,29 @@ export const api = {
         { headers: authHeaders(token) },
       ),
 
+    produccionFacturacion: (
+      token: string,
+      params: {
+        fechaInicio?: string;
+        fechaFin?: string;
+        sedeId?: number;
+        salaId?: number;
+        facturadorId?: number;
+      },
+    ) => {
+      const qs = new URLSearchParams();
+      if (params.fechaInicio) qs.set("fecha_inicio", params.fechaInicio);
+      if (params.fechaFin) qs.set("fecha_fin", params.fechaFin);
+      if (params.sedeId != null) qs.set("sede_id", String(params.sedeId));
+      if (params.salaId != null) qs.set("sala_id", String(params.salaId));
+      if (params.facturadorId != null) qs.set("facturador_id", String(params.facturadorId));
+      const q = qs.toString();
+      return apiFetch<import("../types").ProduccionFacturacionResponse>(
+        `/api/digiturno/analitica/produccion-facturacion${q ? `?${q}` : ""}`,
+        { headers: authHeaders(token) },
+      );
+    },
+
     estadisticas: (
       token: string,
       params: {
@@ -700,6 +907,49 @@ export const api = {
       if (params.letraId != null) qs.set("letra_id", String(params.letraId));
       return apiFetch<import("../types").DigiturnoEstadisticas>(
         `/api/digiturno/estadisticas?${qs.toString()}`,
+        { headers: authHeaders(token) },
+      );
+    },
+
+    trazabilidadResumen: (
+      token: string,
+      params: { fechaInicio?: string; fechaFin?: string; sedeId?: number },
+    ) => {
+      const qs = new URLSearchParams();
+      if (params.fechaInicio) qs.set("fecha_inicio", params.fechaInicio);
+      if (params.fechaFin) qs.set("fecha_fin", params.fechaFin);
+      if (params.sedeId != null) qs.set("sede_id", String(params.sedeId));
+      const q = qs.toString();
+      return apiFetch<import("../types").DigiturnoTrazabilidadResumen>(
+        `/api/admin/digiturno/trazabilidad/resumen${q ? `?${q}` : ""}`,
+        { headers: authHeaders(token) },
+      );
+    },
+
+    trazabilidadPacientes: (
+      token: string,
+      params: {
+        fechaInicio?: string;
+        fechaFin?: string;
+        sedeId?: number;
+        medicoId?: number;
+        estado?: string;
+        search?: string;
+        page?: number;
+        pageSize?: number;
+      },
+    ) => {
+      const qs = new URLSearchParams();
+      if (params.fechaInicio) qs.set("fecha_inicio", params.fechaInicio);
+      if (params.fechaFin) qs.set("fecha_fin", params.fechaFin);
+      if (params.sedeId != null) qs.set("sede_id", String(params.sedeId));
+      if (params.medicoId != null) qs.set("medico_id", String(params.medicoId));
+      if (params.estado) qs.set("estado", params.estado);
+      if (params.search?.trim()) qs.set("search", params.search.trim());
+      if (params.page != null) qs.set("page", String(params.page));
+      if (params.pageSize != null) qs.set("page_size", String(params.pageSize));
+      return apiFetch<import("../types").DigiturnoTrazabilidadPacientesPage>(
+        `/api/admin/digiturno/trazabilidad/pacientes?${qs.toString()}`,
         { headers: authHeaders(token) },
       );
     },

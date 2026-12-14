@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { BarChart3, Search, X } from "lucide-react";
 
+import { AdminLoader } from "./AdminLoader";
 import { api } from "../../lib/api";
 import {
   formatLongDateFromIso,
@@ -17,10 +18,6 @@ const inputClass =
   "mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800 focus:border-[#E11D48] focus:outline-none focus:ring-2 focus:ring-rose-100";
 
 type Preset = "hoy" | "mes" | "tres_meses";
-
-function SkeletonBlock({ className = "" }: { className?: string }) {
-  return <div className={`animate-pulse rounded-xl bg-gray-200/80 ${className}`} />;
-}
 
 export function ProduccionMedicosPanel({ token }: { token: string }) {
   const [startDate, setStartDate] = useState(todayIsoBogota());
@@ -161,7 +158,8 @@ export function ProduccionMedicosPanel({ token }: { token: string }) {
                       aria-hidden
                     />
                     <input
-                      type="search"
+                      type="text"
+                      autoComplete="off"
                       value={busqueda}
                       onChange={(e) => setBusqueda(e.target.value)}
                       placeholder="Buscar por nombre del médico..."
@@ -171,7 +169,7 @@ export function ProduccionMedicosPanel({ token }: { token: string }) {
                       <button
                         type="button"
                         onClick={() => setBusqueda("")}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+                        className="search-clear-btn"
                         aria-label="Limpiar búsqueda"
                       >
                         <X className="h-4 w-4" aria-hidden />
@@ -198,11 +196,7 @@ export function ProduccionMedicosPanel({ token }: { token: string }) {
               )}
 
               {loading && (
-                <div className="space-y-2">
-                  {[1, 2, 3, 4, 5].map((i) => (
-                    <SkeletonBlock key={i} className="h-11" />
-                  ))}
-                </div>
+                <AdminLoader variant="section" mensaje="Cargando producción de médicos..." subtitulo="" />
               )}
 
               {!loading && data && (
