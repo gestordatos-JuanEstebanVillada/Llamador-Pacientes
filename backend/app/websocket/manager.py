@@ -4,7 +4,9 @@ import time
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from fastapi import WebSocket
+from fastapi import WebSocket, WebSocketDisconnect
+
+from app.websocket.ws_utils import ClientDisconnected
 
 Role = Literal["PANTALLA", "MEDICO", "OPERATIVO"]
 SCREEN_STALE_SECONDS = 12.0
@@ -122,6 +124,8 @@ class SalaConnectionManager:
         try:
             await asyncio.wait_for(ws.send_text(payload), timeout=WS_SEND_TIMEOUT_SEC)
             return None
+        except (WebSocketDisconnect, ClientDisconnected, ConnectionError, RuntimeError):
+            return ws
         except Exception:
             return ws
 
@@ -130,7 +134,10 @@ class SalaConnectionManager:
             return
         payload = json.dumps(message, default=str)
         dead: list[tuple[WebSocket, int | None]] = []
-        results = await asyncio.gather(*(self._send_one(ws, payload) for ws in targets))
+        results = await asyncio.gather(
+            *(self._send_one(ws, payload) for ws in list(targets)),
+            return_exceptions=False,
+        )
         for ws in results:
             if ws is not None:
                 dead.append((ws, None))
@@ -152,6 +159,20 @@ class SalaConnectionManager:
 
     async def send_to_screens(self, sala_id: int, message: dict[str, Any]) -> None:
         targets = await self._targets_for_role(sala_id, "PANTALLA", only_live_screens=True)
+        await self._send_many(targets, message)
+
+    async def broadcast_all_live_screens(self, message: dict[str, Any]) -> None:
+        """Eventos globales de TV (ej. video institucional) a todas las pantallas activas."""
+        now = time.monotonic()
+        async with self._lock:
+            targets: list[WebSocket] = []
+            for wid, ws in self._sockets.items():
+                meta = self._meta.get(wid)
+                if not meta or meta.role != "PANTALLA":
+                    continue
+                if not self._screen_alive(meta, now):
+                    continue
+                targets.append(ws)
         await self._send_many(targets, message)
 
     async def send_to_medicos(self, sala_id: int, message: dict[str, Any]) -> None:

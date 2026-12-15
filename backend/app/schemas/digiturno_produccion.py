@@ -8,6 +8,8 @@ class ProduccionFacturacionDesconexionDetalle(BaseModel):
     motivo: str | None
     ventanilla: str
     sede: str
+    fecha_iso: str | None = None
+    fecha: str | None = None
     hora_inicio: datetime | None
     hora_fin: datetime | None
     duracion_seg: int | None
@@ -17,11 +19,16 @@ class ProduccionFacturacionDesconexionDetalle(BaseModel):
 
 class ProduccionFacturacionHoraRow(BaseModel):
     hora: str
+    etiqueta: str | None = None
     llamados: int
     facturados: int
 
 
 class ProduccionFacturacionUbicacionRow(BaseModel):
+    fecha_iso: str | None = None
+    fecha: str | None = None
+    hora_inicio_estancia: str | None = None
+    hora_fin_estancia: str | None = None
     sede_id: int | None = None
     sede_nombre: str
     sala_id: int | None = None

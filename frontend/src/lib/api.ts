@@ -64,6 +64,11 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  pantalla: {
+    getVideoConfig: () =>
+      apiFetch<import("../types").PantallaVideoConfig>("/api/pantalla/video-config"),
+  },
+
   login: (username: string, password: string) =>
     apiFetch<TokenResponse>("/api/auth/login", {
       method: "POST",
@@ -290,6 +295,19 @@ export const api = {
 
     deletePantalla: (token: string, id: number) =>
       apiFetch(`/api/admin/pantallas/${id}`, { method: "DELETE", headers: authHeaders(token) }),
+
+    setPantallaVideoYoutube: (token: string, url: string) =>
+      apiFetch<import("../types").PantallaVideoConfig>("/api/admin/llamador/video/youtube", {
+        method: "POST",
+        headers: authHeaders(token),
+        body: JSON.stringify({ url }),
+      }),
+
+    restorePantallaVideoDefault: (token: string) =>
+      apiFetch<import("../types").PantallaVideoConfig>("/api/admin/llamador/video/default", {
+        method: "POST",
+        headers: authHeaders(token, false),
+      }),
 
     listMedicos: (token: string) =>
       apiFetch("/api/admin/medicos", { headers: authHeaders(token) }),
@@ -913,16 +931,18 @@ export const api = {
 
     trazabilidadResumen: (
       token: string,
-      params: { fechaInicio?: string; fechaFin?: string; sedeId?: number },
+      params: { fechaInicio?: string; fechaFin?: string; sedeId?: number; refresh?: boolean },
+      init?: RequestInit,
     ) => {
       const qs = new URLSearchParams();
       if (params.fechaInicio) qs.set("fecha_inicio", params.fechaInicio);
       if (params.fechaFin) qs.set("fecha_fin", params.fechaFin);
       if (params.sedeId != null) qs.set("sede_id", String(params.sedeId));
+      if (params.refresh) qs.set("refresh", "true");
       const q = qs.toString();
       return apiFetch<import("../types").DigiturnoTrazabilidadResumen>(
         `/api/admin/digiturno/trazabilidad/resumen${q ? `?${q}` : ""}`,
-        { headers: authHeaders(token) },
+        { headers: authHeaders(token), ...init },
       );
     },
 
@@ -937,7 +957,10 @@ export const api = {
         search?: string;
         page?: number;
         pageSize?: number;
+        refresh?: boolean;
+        listaCompleta?: boolean;
       },
+      init?: RequestInit,
     ) => {
       const qs = new URLSearchParams();
       if (params.fechaInicio) qs.set("fecha_inicio", params.fechaInicio);
@@ -948,9 +971,36 @@ export const api = {
       if (params.search?.trim()) qs.set("search", params.search.trim());
       if (params.page != null) qs.set("page", String(params.page));
       if (params.pageSize != null) qs.set("page_size", String(params.pageSize));
+      if (params.refresh) qs.set("refresh", "true");
+      if (params.listaCompleta) qs.set("lista_completa", "true");
       return apiFetch<import("../types").DigiturnoTrazabilidadPacientesPage>(
         `/api/admin/digiturno/trazabilidad/pacientes?${qs.toString()}`,
-        { headers: authHeaders(token) },
+        { headers: authHeaders(token), ...init },
+      );
+    },
+
+    trazabilidadPacientesPorCedula: (
+      token: string,
+      params: {
+        cedula: string;
+        fechaInicio?: string;
+        fechaFin?: string;
+        sedeId?: number;
+        medicoId?: number;
+        estado?: string;
+      },
+      init?: RequestInit,
+    ) => {
+      const qs = new URLSearchParams();
+      qs.set("cedula", params.cedula.trim());
+      if (params.fechaInicio) qs.set("fecha_inicio", params.fechaInicio);
+      if (params.fechaFin) qs.set("fecha_fin", params.fechaFin);
+      if (params.sedeId != null) qs.set("sede_id", String(params.sedeId));
+      if (params.medicoId != null) qs.set("medico_id", String(params.medicoId));
+      if (params.estado) qs.set("estado", params.estado);
+      return apiFetch<{ data: import("../types").DigiturnoTrazabilidadPaciente[] }>(
+        `/api/admin/digiturno/trazabilidad/pacientes/por-cedula?${qs.toString()}`,
+        { headers: authHeaders(token), ...init },
       );
     },
   },

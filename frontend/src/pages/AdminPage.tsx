@@ -8,6 +8,7 @@ import { AdminAuditoria } from "../components/admin/AdminAuditoria";
 import { AdminLoader } from "../components/admin/AdminLoader";
 import { ConsultoriosEnVivoPanel } from "../components/admin/ConsultoriosEnVivoPanel";
 import { AdminDashboard } from "../components/admin/AdminDashboard";
+import { PantallaVideoAdminPanel } from "../components/admin/PantallaVideoAdminPanel";
 import { AdminSidebar } from "../components/admin/AdminSidebar";
 import { DigiturnoAdminRoutes } from "../components/admin/digiturno/DigiturnoAdminRoutes";
 import {
@@ -130,6 +131,9 @@ export default function AdminPage() {
     if (p.includes("/consultorios")) {
       return <AdminLoader mensaje="Cargando consultorios..." />;
     }
+    if (p.includes("/pantalla-video")) {
+      return <AdminLoader mensaje="Cargando video de pantalla..." />;
+    }
     if (p.includes("/pantallas")) {
       return <AdminLoader mensaje="Cargando pantallas configuradas..." />;
     }
@@ -154,7 +158,8 @@ export default function AdminPage() {
     location.pathname.includes("/dashboard") ||
     location.pathname.includes("/auditoria") ||
     location.pathname.includes("/ocupacion-vivo") ||
-    location.pathname.includes("/digiturno/trazabilidad");
+    location.pathname.includes("/digiturno/trazabilidad") ||
+    location.pathname.includes("/pantalla-video");
 
   const handleModuleChange = (module: AdminPanelModule) => {
     saveAdminPanelModule(module);
@@ -210,6 +215,16 @@ export default function AdminPage() {
           <Route
             path="pantallas"
             element={<CrudPantallas token={token!} pantallas={pantallas} onSaved={reload} canEditDelete={isAdmin} />}
+          />
+          <Route
+            path="pantalla-video"
+            element={
+              token && isAdmin ? (
+                <PantallaVideoAdminPanel token={token} />
+              ) : (
+                <Navigate to="dashboard" replace />
+              )
+            }
           />
           <Route
             path="usuarios"

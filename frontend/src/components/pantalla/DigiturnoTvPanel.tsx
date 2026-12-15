@@ -1,4 +1,5 @@
-import { History, Receipt } from "lucide-react";
+import { type RefObject } from "react";
+import { Receipt } from "lucide-react";
 import { motion } from "framer-motion";
 
 import { formatVentanillaLabel } from "../../lib/formatVentanillaLabel";
@@ -11,9 +12,6 @@ export function isDigiturnoLlamadoActivo(
   return Date.parse(activo.fecha_expiracion_tv) > Date.now();
 }
 
-const CARD_SHELL =
-  "flex min-h-0 flex-col justify-between overflow-hidden rounded-2xl border border-slate-200/60 bg-white shadow-[0_8px_30px_rgba(15,23,42,0.06)]";
-
 const LIST_SPRING = { type: "spring" as const, stiffness: 320, damping: 28 };
 
 /** Panel de facturación / Digiturno (sin video ni turno activo duplicado). */
@@ -21,64 +19,120 @@ export function DigiturnoTvPanel({
   estado,
   className = "",
   embedded = false,
+  compact = false,
   title = "Digiturno",
   maxUltimos = 4,
   animated = false,
+  listContainerRef,
+  dynamicFill = false,
 }: {
   estado: PantallaDigiturnoEstado | null;
   className?: string;
   embedded?: boolean;
+  /** Filas y cabecera más compactas (pantalla TV en modo Ambos / Digiturno). */
+  compact?: boolean;
   title?: string;
   maxUltimos?: number;
   animated?: boolean;
+  listContainerRef?: RefObject<HTMLDivElement>;
+  dynamicFill?: boolean;
 }) {
   const ultimos = (estado?.ultimos_llamados ?? []).slice(0, maxUltimos);
   const enEspera = estado?.en_espera_count ?? 0;
 
   const ListItem = animated ? motion.li : "li";
 
+  const useCompact = embedded && compact;
+
+  const titleClass = useCompact
+    ? "text-sm font-bold text-slate-800 sm:text-base lg:text-base xl:text-lg 2xl:text-xl"
+    : embedded
+      ? "text-base font-bold text-slate-800 sm:text-lg lg:text-xl 2xl:text-2xl"
+      : "text-base font-bold text-slate-800";
+  const badgeClass = useCompact
+    ? "rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600"
+    : embedded
+      ? "rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600 sm:text-sm 2xl:text-base"
+      : "rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600";
+  const emptyClass = useCompact
+    ? "text-center text-xs text-slate-400 sm:text-sm"
+    : embedded
+      ? "text-center text-xs text-slate-400 sm:text-sm 2xl:text-lg"
+      : "text-xs text-slate-400";
+  const fichaClass = useCompact
+    ? "text-sm font-bold leading-tight text-rose-600 sm:text-base lg:text-base xl:text-lg 2xl:text-xl"
+    : embedded
+      ? "text-sm font-extrabold text-rose-600 sm:text-base lg:text-lg 2xl:text-2xl"
+      : "text-lg font-extrabold text-rose-600";
+  const ventanillaClass = useCompact
+    ? "rounded-lg border border-slate-200 bg-slate-100 px-2 py-0.5 text-xs font-medium leading-tight text-slate-600 2xl:text-sm"
+    : embedded
+      ? "rounded-md bg-slate-100 px-3 py-0.5 text-xs font-semibold text-slate-800 sm:text-sm lg:text-base 2xl:text-lg"
+      : "rounded-md bg-slate-100 px-3 py-0.5 text-sm font-semibold text-slate-800";
+
+  const headerWrapClass = useCompact
+    ? "mb-1.5 flex shrink-0 items-center justify-between gap-2 sm:mb-2"
+    : "flex shrink-0 items-center justify-between gap-2";
+  const rowClass = dynamicFill
+    ? "flex items-center justify-between gap-2 py-1.5 sm:py-2 2xl:py-2.5"
+    : useCompact
+      ? "flex items-center justify-between gap-2 py-1 sm:py-1.5 2xl:py-2"
+      : "flex items-center justify-between gap-3 py-1.5 sm:py-2";
+  const listOverflow = dynamicFill ? "overflow-hidden" : "overflow-y-auto";
+
   const body = (
     <>
-      <div className="flex shrink-0 items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Receipt className="h-4 w-4 text-[#E11D48]" aria-hidden />
-          <h2 className="text-base font-bold text-slate-800">{title}</h2>
+      <div className={headerWrapClass}>
+        <div className="flex min-w-0 items-center gap-2">
+          <Receipt
+            className={`shrink-0 text-rose-600 ${useCompact ? "h-4 w-4" : "h-4 w-4 sm:h-5 sm:w-5 2xl:h-6 2xl:w-6"}`}
+            aria-hidden
+          />
+          <h2 className={titleClass}>{title}</h2>
         </div>
-        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
-          {enEspera} en espera
-        </span>
+        <span className={badgeClass}>{enEspera} en espera</span>
       </div>
 
-      <div className="mt-3 flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="mb-1.5 flex items-center gap-2 text-slate-600">
-          <History className="h-3.5 w-3.5 text-[#E11D48]" aria-hidden />
-          <span className="text-[11px] font-semibold uppercase tracking-wide">Últimos turnos llamados</span>
+      {ultimos.length === 0 ? (
+        <div
+          className={`flex min-h-0 flex-1 flex-col items-center justify-center ${useCompact ? "" : "mt-3"}`}
+        >
+          <p className={emptyClass}>Sin turnos recientes.</p>
         </div>
-        {ultimos.length === 0 ? (
-          <p className="text-xs text-slate-400">Sin turnos recientes.</p>
-        ) : (
-          <ul className="divide-y divide-slate-100 overflow-hidden">
+      ) : (
+        <div
+          ref={listContainerRef}
+          className={`flex min-h-0 flex-1 flex-col justify-start ${listOverflow} ${useCompact ? "" : "mt-3"}`}
+        >
+          <ul className="min-h-0 divide-y divide-slate-100">
             {ultimos.map((u, i) => (
               <ListItem
                 key={`${u.codigo_ficha}-${i}`}
+                data-call-row
                 {...(animated ? { layout: true, transition: LIST_SPRING } : {})}
-                className="flex items-center justify-between py-1.5"
+                className={rowClass}
               >
-                <span className="text-lg font-extrabold text-[#E11D48]">{u.codigo_ficha}</span>
-                <span className="rounded-md bg-slate-100 px-3 py-0.5 text-sm font-semibold text-slate-800">
+                <span className={fichaClass}>{u.codigo_ficha}</span>
+                <span className={ventanillaClass}>
                   {formatVentanillaLabel(u.ventanilla_numero, u)}
                 </span>
               </ListItem>
             ))}
           </ul>
-        )}
-      </div>
+        </div>
+      )}
     </>
   );
 
   if (embedded) {
-    return <div className={`flex min-h-0 flex-col ${className}`}>{body}</div>;
+    return <div className={`flex min-h-0 flex-1 flex-col ${className}`}>{body}</div>;
   }
 
-  return <div className={`${CARD_SHELL} px-6 py-4 ${className}`}>{body}</div>;
+  return (
+    <div
+      className={`flex min-h-0 flex-col justify-between overflow-hidden rounded-2xl border border-slate-200/80 bg-white px-6 py-4 shadow-sm ${className}`}
+    >
+      {body}
+    </div>
+  );
 }

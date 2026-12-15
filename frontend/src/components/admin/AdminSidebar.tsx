@@ -8,6 +8,7 @@ import {
   ChevronRight,
   ClipboardList,
   Clock,
+  Film,
   Hash,
   Layers,
   LayoutDashboard,
@@ -32,6 +33,7 @@ export type AdminTab =
   | "salas"
   | "consultorios"
   | "pantallas"
+  | "pantalla_video"
   | "usuarios"
   | "auditoria"
   | "ocupacion_vivo";
@@ -81,7 +83,16 @@ const LLAMADOR_NAV: NavCategory[] = [
   },
   {
     title: "Dispositivos",
-    items: [{ id: "pantallas", label: "Pantallas", to: "/admin/pantallas", icon: <Monitor className="h-5 w-5 shrink-0" /> }],
+    items: [
+      { id: "pantallas", label: "Pantallas", to: "/admin/pantallas", icon: <Monitor className="h-5 w-5 shrink-0" /> },
+      {
+        id: "pantalla_video",
+        label: "Video de Pantalla",
+        to: "/admin/pantalla-video",
+        icon: <Film className="h-5 w-5 shrink-0" />,
+        adminOnly: true,
+      },
+    ],
   },
   {
     title: "Control de accesos",

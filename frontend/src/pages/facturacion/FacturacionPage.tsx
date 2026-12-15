@@ -12,7 +12,7 @@ import {
 import { BrandLogo } from "../../components/BrandLogo";
 import { AdminLoader } from "../../components/admin/AdminLoader";
 import { Modal } from "../../components/admin/Modal";
-import { PacienteConsultaCncitPanel } from "../../components/digiturno/PacienteConsultaCncitPanel";
+import { CncitPacienteModal } from "../../components/digiturno/CncitPacienteModal";
 import { PuestoSeleccionGrid } from "../../components/digiturno/PuestoSeleccionGrid";
 import { CustomSelect } from "../../components/ui/CustomSelect";
 import {
@@ -31,6 +31,7 @@ import { useDigiturnoColaWs, type DigiturnoColaWsEvent } from "../../hooks/useDi
 import { useSedeSalaCatalog } from "../../hooks/useSedeSalaCatalog";
 import { ApiHttpError, api } from "../../lib/api";
 import { parseDigiturnoTimestamp } from "../../lib/dateBogota";
+import { formatVentanillaLabel } from "../../lib/formatVentanillaLabel";
 import { playDingDongAsync } from "../../lib/screenAudio";
 import type {
   DigiturnoDestinosReasignacion,
@@ -46,6 +47,49 @@ const MOTIVOS_PAUSA_OPCIONES = [
   { value: "Pausa activa", label: "Pausa activa" },
   { value: "Reunión / Otro", label: "Reunión / Otro" },
 ] as const;
+
+function textoOrigenReasignacion(turno: DigiturnoTurno): string {
+  if (turno.ventanilla_origen_nombre?.trim() === "Recepción") {
+    return "Recepción";
+  }
+  const sala = turno.sala_origen_nombre?.trim() || "Otra sala";
+  const vent = turno.ventanilla_origen_nombre?.trim()
+    ? formatVentanillaLabel(turno.ventanilla_origen_nombre)
+    : "Otra ventanilla";
+  return `${sala} · ${vent}`;
+}
+
+function ReasignacionColaCell({ turno }: { turno: DigiturnoTurno }) {
+  if (!turno.es_reasignado) {
+    return <span className="text-xs text-slate-400">—</span>;
+  }
+  const destLabel = turno.ventanilla_destino_nombre
+    ? formatVentanillaLabel(turno.ventanilla_destino_nombre)
+    : null;
+  return (
+    <div className="flex max-w-[240px] flex-col gap-1">
+      <span className="inline-flex w-fit rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-indigo-800">
+        Reasignación
+      </span>
+      <span className="text-xs leading-snug text-slate-600">Desde: {textoOrigenReasignacion(turno)}</span>
+      {destLabel ? (
+        <span className="inline-flex w-fit rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-900">
+          Para: {destLabel}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+function ReasignacionActivaPill({ turno }: { turno: DigiturnoTurno }) {
+  if (!turno.es_reasignado) return null;
+  return (
+    <p className="mt-2 inline-flex flex-wrap items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50/90 px-3 py-1 text-xs font-medium text-indigo-900">
+      <span className="font-semibold">Reasignación</span>
+      <span className="text-indigo-700">· Desde {textoOrigenReasignacion(turno)}</span>
+    </p>
+  );
+}
 
 const ESTADO_LLAMADO_FACTURACION = "LLAMADO_FACTURACION";
 const ESTADO_EN_ATENCION_FACTURACION = "EN_ATENCION_FACTURACION";
@@ -164,7 +208,7 @@ function buildFacturacionGuideSteps(handlers: {
       popover: {
         title: "Consultar por cédula",
         description:
-          "Ingresa el documento del paciente y presiona 'Consultar' (o Enter) para ver su información y citas del día. Además, al llamar una ficha con cédula, este panel se cargará automáticamente.",
+          "Ingresa el documento del paciente y presiona 'Consultar' (o Enter) para ver su información y citas del día en un modal.",
         side: "top",
       },
     },
@@ -345,8 +389,9 @@ export default function FacturacionPage() {
   const [cedulaConsulta, setCedulaConsulta] = useState("");
   const [consultandoCedula, setConsultandoCedula] = useState(false);
   const [consultaPaciente, setConsultaPaciente] = useState<PacienteDigiturnoConsulta | null>(null);
-  const [consultaPacienteHecha, setConsultaPacienteHecha] = useState(false);
   const consultandoCedulaRef = useRef(false);
+  const cedulaConsultaRef = useRef("");
+  cedulaConsultaRef.current = cedulaConsulta;
   const [guiaPreviewPausa, setGuiaPreviewPausa] = useState(false);
   const guiaTourActivaRef = useRef(false);
   const modoDesconectadoRef = useRef(modoDesconectado);
@@ -689,29 +734,35 @@ export default function FacturacionPage() {
     return () => window.clearInterval(id);
   }, [turnoActual?.estado, turnoActual?.id, atencionInicioMs]);
 
+  const cerrarModalConsultaPaciente = useCallback(() => {
+    setConsultaPaciente(null);
+    setCedulaConsulta("");
+  }, []);
+
   const limpiarConsultaPaciente = useCallback(() => {
     setCedulaConsulta("");
     setConsultaPaciente(null);
-    setConsultaPacienteHecha(false);
   }, []);
 
   const consultarPacientePorCedula = useCallback(
     async (cedulaRaw?: string) => {
-      const c = (cedulaRaw ?? cedulaConsulta).trim();
+      const c = (cedulaRaw ?? cedulaConsultaRef.current).trim();
       if (!c || !token || consultandoCedulaRef.current) return;
       consultandoCedulaRef.current = true;
       setConsultandoCedula(true);
       setConsultaPaciente(null);
       try {
         const data = await api.digiturno.consultarPaciente(token, c);
-        setConsultaPacienteHecha(true);
         if (data.encontrado) {
           setConsultaPaciente(data);
         } else {
           setConsultaPaciente(null);
+          toast("Sin cita registrada en CNCIT para esta cédula.", {
+            icon: "ℹ️",
+            style: { background: "#f8fafc", color: "#475569" },
+          });
         }
       } catch (e) {
-        setConsultaPacienteHecha(true);
         setConsultaPaciente(null);
         toast.error(e instanceof Error ? e.message : "No se pudo consultar el paciente");
       } finally {
@@ -719,19 +770,8 @@ export default function FacturacionPage() {
         setConsultandoCedula(false);
       }
     },
-    [cedulaConsulta, token],
+    [token],
   );
-
-  useEffect(() => {
-    if (!turnoActual) {
-      limpiarConsultaPaciente();
-      return;
-    }
-    const c = (turnoActual.paciente_cedula ?? "").trim();
-    if (!c || c === "0") return;
-    setCedulaConsulta(c);
-    void consultarPacientePorCedula(c);
-  }, [turnoActual?.id, turnoActual?.paciente_cedula, limpiarConsultaPaciente, consultarPacientePorCedula, turnoActual]);
 
   const clearTurnoActivo = useCallback(() => {
     setTurnoActual(null);
@@ -1402,6 +1442,7 @@ export default function FacturacionPage() {
                 <p className="mt-2 text-sm font-medium text-slate-700">
                   {turnoActual.paciente_cedula || "—"} · {turnoActual.prioridad_nombre}
                 </p>
+                <ReasignacionActivaPill turno={turnoActual} />
               </div>
 
               <div className="flex flex-wrap gap-2">
@@ -1490,23 +1531,8 @@ export default function FacturacionPage() {
                   "Consultar"
                 )}
               </button>
-              {(consultaPaciente || consultaPacienteHecha) && (
-                <button
-                  type="button"
-                  onClick={() => limpiarConsultaPaciente()}
-                  className="shrink-0 text-xs text-slate-500 hover:text-slate-700 sm:self-center"
-                >
-                  Limpiar
-                </button>
-              )}
             </div>
           </div>
-          {consultaPacienteHecha && !consultaPaciente && !consultandoCedula && (
-            <p className="mt-3 rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-sm text-slate-600">
-              No se encontraron registros para la cédula ingresada.
-            </p>
-          )}
-          {consultaPaciente && <PacienteConsultaCncitPanel data={consultaPaciente} />}
         </section>
 
         <section
@@ -1521,6 +1547,7 @@ export default function FacturacionPage() {
                 <th className="px-2 py-2">Ficha</th>
                 <th className="px-2 py-2">Prioridad</th>
                 <th className="px-2 py-2">Paciente</th>
+                <th className="px-2 py-2">Origen / Estado</th>
                 <th className="px-2 py-2">Min. espera</th>
                 <th className="px-2 py-2" />
               </tr>
@@ -1540,6 +1567,9 @@ export default function FacturacionPage() {
                   </td>
                   <td className="px-4 py-3.5 text-sm font-medium text-slate-700">
                     {t.paciente_cedula || "—"}
+                  </td>
+                  <td className="px-2 py-2 align-top">
+                    <ReasignacionColaCell turno={t} />
                   </td>
                   <td className="px-2 py-2 tabular-nums">{(t.minutos_espera ?? 0).toFixed(0)}</td>
                   <td className="px-2 py-2">
@@ -1585,6 +1615,15 @@ export default function FacturacionPage() {
           </table>
         </section>
       </main>
+
+      {consultaPaciente?.encontrado && (
+        <CncitPacienteModal
+          data={consultaPaciente}
+          onClose={cerrarModalConsultaPaciente}
+          subtitle="Verifique los datos y citas del paciente."
+          primaryLabel="Cerrar"
+        />
+      )}
 
       {cfg && (
         <ServiciosVentanillaAtiendeModal

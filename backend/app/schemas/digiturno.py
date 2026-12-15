@@ -273,9 +273,15 @@ class TurnoOut(BaseModel):
     letra: str = ""
     nombre_eps: str = ""
     ventanilla_numero: str | None = None
+    ventanilla_nombre: str | None = None
     minutos_espera: float | None = None
     observaciones: str | None = None
     sala_nombre: str = ""
+    es_reasignado: bool = False
+    sala_origen_nombre: str | None = None
+    ventanilla_origen_nombre: str | None = None
+    ventanilla_destino_id: int | None = None
+    ventanilla_destino_nombre: str | None = None
 
     model_config = {"from_attributes": True}
 

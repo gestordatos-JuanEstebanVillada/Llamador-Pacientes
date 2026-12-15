@@ -9,6 +9,7 @@ from app.auth.deps import (
     require_digiturno_catalog_write,
     require_digiturno_read,
     require_facturacion,
+    require_facturacion_or_recepcion,
     require_pantalla_panel,
     require_recepcion,
 )
@@ -66,6 +67,19 @@ from app.services.digiturno_ventanilla_kind import display_puesto_nombre
 from app.websocket.manager import sala_manager
 
 router = APIRouter(prefix="/api/digiturno", tags=["digiturno"])
+
+_ORIGEN_REASIGN_RECEPCION = "recepcion"
+_ORIGEN_REASIGN_FACTURACION = "facturacion"
+
+
+def _resolve_origen_reasign_destino(user: Usuario, turno_estado: str) -> str:
+    if user.rol == "RECEPCION":
+        return _ORIGEN_REASIGN_RECEPCION
+    if user.rol == "FACTURACION":
+        return _ORIGEN_REASIGN_FACTURACION
+    if svc.es_estado_reasignable_desde_recepcion(turno_estado):
+        return _ORIGEN_REASIGN_RECEPCION
+    return _ORIGEN_REASIGN_FACTURACION
 
 
 def _turno_out(turno, *, db: Session | None = None) -> TurnoOut:
@@ -1175,7 +1189,7 @@ def get_cola(
 def get_destinos_reasignacion(
     sede_id: int,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(require_facturacion),
+    _: Usuario = Depends(require_facturacion_or_recepcion),
 ):
     try:
         return svc.list_destinos_reasignacion(db, sede_id)
@@ -1321,14 +1335,19 @@ async def post_reasignar_turno(
     turno_id: int,
     body: TurnoReasignarDestino,
     db: Session = Depends(get_db),
-    user: Usuario = Depends(require_facturacion),
+    user: Usuario = Depends(require_facturacion_or_recepcion),
 ):
+    turno_previo = svc.get_turno_breve(db, turno_id)
+    if not turno_previo:
+        raise HTTPException(status_code=404, detail="Turno no encontrado")
+    origen = _resolve_origen_reasign_destino(user, turno_previo["estado"])
     try:
         turno, sala_origen = svc.reasignar_turno_a_destino(
             db,
             turno_id,
             sala_destino_id=body.sala_destino_id,
             ventanilla_destino_id=body.ventanilla_destino_id,
+            origen=origen,
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

@@ -71,6 +71,10 @@ class TrazabilidadPacienteRow(BaseModel):
     estado_trazabilidad: str
 
 
+class TrazabilidadPacientesPorCedulaOut(BaseModel):
+    data: list[TrazabilidadPacienteRow]
+
+
 class TrazabilidadPacientesOut(BaseModel):
     page: int
     page_size: int

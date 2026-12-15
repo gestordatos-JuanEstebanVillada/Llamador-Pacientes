@@ -90,6 +90,15 @@ def require_facturacion(user: Usuario = Depends(get_current_user)) -> Usuario:
     return user
 
 
+def require_facturacion_or_recepcion(user: Usuario = Depends(get_current_user)) -> Usuario:
+    if user.rol not in ("FACTURACION", "RECEPCION", "ADMIN"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Se requiere rol FACTURACION o RECEPCION",
+        )
+    return user
+
+
 def require_digiturno_catalog_write(user: Usuario = Depends(get_current_user)) -> Usuario:
     if user.rol not in ("ADMIN", "GESTOR"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Se requiere rol ADMIN o GESTOR")

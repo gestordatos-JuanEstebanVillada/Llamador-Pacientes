@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import time
 from datetime import date, datetime, timedelta
 from uuid import uuid4
@@ -11,6 +12,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.services.digiturno_ventanilla_kind import (
     PuestoKind,
     assert_puesto_kind,
+    display_puesto_nombre,
     is_facturacion_numero,
     is_recepcion_numero,
 )
@@ -43,6 +45,83 @@ _ESTADO_ALIASES: dict[str, str] = {
     "EN_ESPERA": "EN_ESPERA_FACTURACION",
 }
 
+_REASIGN_META_MARKER = "@@REASIGN@@"
+
+
+def _ventanilla_etiqueta(vent: DigiturnoVentanilla | None) -> str | None:
+    if not vent:
+        return None
+    raw = display_puesto_nombre(vent.numero)
+    if not raw:
+        return None
+    if raw.lower().startswith("ventanilla"):
+        return raw
+    return f"Ventanilla {raw}"
+
+
+def _strip_reasign_meta(observaciones: str | None) -> str | None:
+    if not observaciones or _REASIGN_META_MARKER not in observaciones:
+        return observaciones
+    base = observaciones[: observaciones.rfind(_REASIGN_META_MARKER)].rstrip()
+    return base or None
+
+
+def _read_reasign_meta(observaciones: str | None) -> dict:
+    if not observaciones or _REASIGN_META_MARKER not in observaciones:
+        return {}
+    try:
+        payload = observaciones.rsplit(_REASIGN_META_MARKER, 1)[-1].strip()
+        data = json.loads(payload)
+        return data if isinstance(data, dict) else {}
+    except (json.JSONDecodeError, TypeError):
+        return {}
+
+
+def _write_reasign_meta(
+    turno: DigiturnoTurno,
+    *,
+    sala_origen_nombre: str,
+    ventanilla_origen_nombre: str | None,
+    ventanilla_destino_id: int | None,
+    ventanilla_destino_nombre: str | None,
+) -> None:
+    meta = {
+        "es_reasignado": True,
+        "sala_origen_nombre": sala_origen_nombre,
+        "ventanilla_origen_nombre": ventanilla_origen_nombre,
+        "ventanilla_destino_id": ventanilla_destino_id,
+        "ventanilla_destino_nombre": ventanilla_destino_nombre,
+    }
+    base = _strip_reasign_meta(turno.observaciones) or ""
+    suffix = f"{_REASIGN_META_MARKER}{json.dumps(meta, ensure_ascii=False)}"
+    turno.observaciones = f"{base} {suffix}".strip() if base else suffix
+
+
+def _reasign_fields_from_turno(turno: DigiturnoTurno) -> dict:
+    meta = _read_reasign_meta(turno.observaciones)
+    if not meta.get("es_reasignado"):
+        return {
+            "es_reasignado": False,
+            "sala_origen_nombre": None,
+            "ventanilla_origen_nombre": None,
+            "ventanilla_destino_id": None,
+            "ventanilla_destino_nombre": None,
+        }
+    vent = turno.ventanilla
+    dest_nombre = meta.get("ventanilla_destino_nombre")
+    if not dest_nombre and vent:
+        dest_nombre = _ventanilla_etiqueta(vent)
+    dest_id = meta.get("ventanilla_destino_id")
+    if dest_id is None and turno.ventanilla_id is not None:
+        dest_id = turno.ventanilla_id
+    return {
+        "es_reasignado": True,
+        "sala_origen_nombre": meta.get("sala_origen_nombre"),
+        "ventanilla_origen_nombre": meta.get("ventanilla_origen_nombre"),
+        "ventanilla_destino_id": dest_id,
+        "ventanilla_destino_nombre": dest_nombre,
+    }
+
 
 def _estado_norm(estado: str | None) -> str:
     if not estado:
@@ -53,6 +132,22 @@ def _estado_norm(estado: str | None) -> str:
 def _estado_canon(estado: str | None) -> str:
     n = _estado_norm(estado)
     return _ESTADO_ALIASES.get(n, n)
+
+
+_ESTADOS_REASIGN_DESDE_RECEPCION = frozenset(
+    {"EN_ESPERA_FACTURACION", "NO_PRESENTADO", "LLAMADO_FACTURACION"}
+)
+
+
+def es_estado_reasignable_desde_recepcion(estado: str | None) -> bool:
+    return _estado_canon(estado or "") in _ESTADOS_REASIGN_DESDE_RECEPCION
+
+
+def get_turno_breve(db: Session, turno_id: int) -> dict | None:
+    row = db.query(DigiturnoTurno.id, DigiturnoTurno.estado).filter(DigiturnoTurno.id == turno_id).first()
+    if not row:
+        return None
+    return {"id": row[0], "estado": _estado_canon(row[1])}
 
 
 def _es_llamado_facturacion(estado: str | None) -> bool:
@@ -209,8 +304,10 @@ def turno_to_dict(turno: DigiturnoTurno, *, now: datetime | None = None) -> dict
         "letra": letra.letra if letra else "",
         "nombre_eps": letra.nombre_eps if letra else "",
         "ventanilla_numero": vent.numero if vent else None,
+        "ventanilla_nombre": _ventanilla_etiqueta(vent),
         "minutos_espera": minutos,
-        "observaciones": turno.observaciones,
+        "observaciones": _strip_reasign_meta(turno.observaciones),
+        **_reasign_fields_from_turno(turno),
     }
 
 
@@ -617,6 +714,15 @@ def emitir_turno(
     fecha_op = fecha_operacion_hoy()
     now = now_bogota()
     cedula = paciente_cedula.strip()
+    if not (paciente_nombre or "").strip():
+        from app.services.digiturno_paciente_nombre_resolver import resolver_nombre_paciente_oracle
+
+        try:
+            resuelto = resolver_nombre_paciente_oracle(db, cedula)
+            if resuelto:
+                paciente_nombre = resuelto
+        except Exception:
+            pass
     last_error: Exception | None = None
     for _ in range(MAX_FICHA_RETRIES):
         try:
@@ -1414,12 +1520,19 @@ def reasignar_turno_a_destino(
     *,
     sala_destino_id: int,
     ventanilla_destino_id: int | None,
+    origen: str = "facturacion",
 ) -> tuple[DigiturnoTurno, int]:
     """Devuelve (turno actualizado, sala_id_origen)."""
     turno = _load_turno(db, turno_id)
     if not turno:
         raise LookupError("Turno no encontrado")
-    if not _es_llamado_facturacion(turno.estado):
+    estado = _estado_canon(turno.estado)
+    if origen == "recepcion":
+        if not es_estado_reasignable_desde_recepcion(estado):
+            raise ValueError(
+                "Este turno no puede reasignarse desde recepción en su estado actual",
+            )
+    elif not _es_llamado_facturacion(estado):
         raise ValueError("Solo puede reasignar un turno llamado pendiente de atención")
     sala_dest = db.query(Sala).filter(Sala.id == sala_destino_id, Sala.activo == 1).first()
     if not sala_dest:
@@ -1427,6 +1540,14 @@ def reasignar_turno_a_destino(
     if sala_dest.sede_id != turno.sede_id:
         raise ValueError("El destino debe pertenecer a la misma sede del turno")
     sala_origen = turno.sala_id
+    sala_origen_row = db.query(Sala).filter(Sala.id == sala_origen).first()
+    if origen == "recepcion":
+        sala_origen_nombre = (sala_origen_row.nombre if sala_origen_row else "") or "Recepción"
+        ventanilla_origen_nombre = _ventanilla_etiqueta(turno.ventanilla) or "Recepción"
+    else:
+        sala_origen_nombre = sala_origen_row.nombre if sala_origen_row else ""
+        ventanilla_origen_nombre = _ventanilla_etiqueta(turno.ventanilla)
+    ventanilla_destino_nombre: str | None = None
     if ventanilla_destino_id is not None:
         vent = (
             db.query(DigiturnoVentanilla)
@@ -1440,8 +1561,16 @@ def reasignar_turno_a_destino(
         if not vent:
             raise ValueError("Ventanilla destino no válida")
         turno.ventanilla_id = vent.id
+        ventanilla_destino_nombre = _ventanilla_etiqueta(vent)
     else:
         turno.ventanilla_id = None
+    _write_reasign_meta(
+        turno,
+        sala_origen_nombre=sala_origen_nombre,
+        ventanilla_origen_nombre=ventanilla_origen_nombre,
+        ventanilla_destino_id=ventanilla_destino_id,
+        ventanilla_destino_nombre=ventanilla_destino_nombre,
+    )
     turno.sala_id = sala_destino_id
     turno.estado = "EN_ESPERA_FACTURACION"
     turno.fecha_llamado_fact = None

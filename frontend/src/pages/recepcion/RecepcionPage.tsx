@@ -11,7 +11,7 @@ import {
 import { BrandLogo } from "../../components/BrandLogo";
 import { AdminLoader } from "../../components/admin/AdminLoader";
 import { Modal } from "../../components/admin/Modal";
-import { PacienteConsultaCncitPanel } from "../../components/digiturno/PacienteConsultaCncitPanel";
+import { CncitPacienteModal } from "../../components/digiturno/CncitPacienteModal";
 import { CustomSelect } from "../../components/ui/CustomSelect";
 import {
   clearRecepcionConfig,
@@ -25,8 +25,10 @@ import { useAuth } from "../../context/AuthContext";
 import { useSedeSalaCatalog } from "../../hooks/useSedeSalaCatalog";
 import { api } from "../../lib/api";
 import { formatDigiturnoTimeBogota, todayIsoBogota } from "../../lib/dateBogota";
+import { formatVentanillaLabel } from "../../lib/formatVentanillaLabel";
 import { buildThermalTicketPayload, printThermalTicket } from "../../lib/thermalTicketPrint";
 import type {
+  DigiturnoDestinosReasignacion,
   DigiturnoLetra,
   DigiturnoPrioridad,
   DigiturnoTurno,
@@ -35,6 +37,24 @@ import type {
 } from "../../types";
 
 const ITEMS_PER_PAGE = 10;
+
+const ESTADOS_REASIGN_VENTANILLA_PISO = new Set([
+  "EN_ESPERA_FACTURACION",
+  "NO_PRESENTADO",
+  "LLAMADO_FACTURACION",
+]);
+
+function puedeReasignarVentanillaPiso(turno: DigiturnoTurno): boolean {
+  return ESTADOS_REASIGN_VENTANILLA_PISO.has(turno.estado);
+}
+
+function etiquetaVentanillaFicha(turno: DigiturnoTurno): string | null {
+  if (turno.ventanilla_nombre?.trim()) return turno.ventanilla_nombre.trim();
+  if (turno.ventanilla_numero?.trim()) {
+    return formatVentanillaLabel(turno.ventanilla_numero);
+  }
+  return null;
+}
 const FICHAS_POLL_MS = 20_000;
 
 const RECEPCION_GUIDE_STEPS: GuideStepItem[] = [
@@ -167,6 +187,15 @@ export default function RecepcionPage() {
   const [reasignar, setReasignar] = useState<DigiturnoTurno | null>(null);
   const [nuevaLetra, setNuevaLetra] = useState<number | "">("");
   const [nuevaPrioridad, setNuevaPrioridad] = useState<number | "">("");
+  const [generandoFicha, setGenerandoFicha] = useState(false);
+  const [reasignarDestino, setReasignarDestino] = useState<DigiturnoTurno | null>(null);
+  const [destinosReasignacion, setDestinosReasignacion] = useState<DigiturnoDestinosReasignacion | null>(
+    null,
+  );
+  const [salaDestinoReasignId, setSalaDestinoReasignId] = useState<number | "">("");
+  const [ventanillaDestinoReasignKey, setVentanillaDestinoReasignKey] = useState("");
+  const [cargandoDestinosReasign, setCargandoDestinosReasign] = useState(false);
+  const [guardandoReasignDestino, setGuardandoReasignDestino] = useState(false);
 
   const noopSala = useCallback(() => {}, []);
   const { sedes } = useSedeSalaCatalog(
@@ -540,6 +569,7 @@ export default function RecepcionPage() {
 
   const generarFicha = async (e: FormEvent) => {
     e.preventDefault();
+    if (generandoFicha) return;
     if (!cfg || !letraId || !prioridadId || salaDestinoId == null) {
       toast.error("Complete cédula, sala destino, EPS y prioridad");
       return;
@@ -549,6 +579,7 @@ export default function RecepcionPage() {
       return;
     }
     const destinoNombre = salaNombreById.get(salaDestinoId) ?? "";
+    setGenerandoFicha(true);
     try {
       const turno = await api.digiturno.emitirTurno(token, {
         sede_id: cfg.sedeId,
@@ -571,6 +602,8 @@ export default function RecepcionPage() {
       else setNeedsRefresh(true);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "No se pudo generar la ficha");
+    } finally {
+      setGenerandoFicha(false);
     }
   };
 
@@ -591,6 +624,65 @@ export default function RecepcionPage() {
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Error");
+    }
+  };
+
+  const abrirReasignarVentanillaPiso = (turno: DigiturnoTurno) => {
+    if (!cfg?.sedeId) return;
+    setReasignarDestino(turno);
+    setSalaDestinoReasignId(turno.sala_id);
+    setVentanillaDestinoReasignKey("");
+    setCargandoDestinosReasign(true);
+    void api.digiturno
+      .destinosReasignacion(token, cfg.sedeId)
+      .then((data) => setDestinosReasignacion(data))
+      .catch((e) => {
+        toast.error(e instanceof Error ? e.message : "No se pudieron cargar destinos");
+        setReasignarDestino(null);
+      })
+      .finally(() => setCargandoDestinosReasign(false));
+  };
+
+  const salaDestinoReasignSeleccionada = destinosReasignacion?.salas.find(
+    (s) => s.sala_id === (salaDestinoReasignId === "" ? -1 : salaDestinoReasignId),
+  );
+
+  const ventanillasDestinoReasign = salaDestinoReasignSeleccionada?.ventanillas ?? [];
+
+  const submitReasignarVentanillaPiso = async (ev: FormEvent) => {
+    ev.preventDefault();
+    if (!reasignarDestino || salaDestinoReasignId === "") return;
+    const ventanillaId =
+      ventanillaDestinoReasignKey === "" || ventanillaDestinoReasignKey === "cola"
+        ? null
+        : Number(ventanillaDestinoReasignKey);
+    const salaNombre =
+      salaDestinoReasignSeleccionada?.sala_nombre ?? `sala ${salaDestinoReasignId}`;
+    const ventLabel =
+      ventanillaId != null
+        ? formatVentanillaLabel(
+            ventanillasDestinoReasign.find((v) => v.id === ventanillaId)?.numero ?? ventanillaId,
+          )
+        : "General (cualquier ventanilla de la sala)";
+    setGuardandoReasignDestino(true);
+    try {
+      await api.digiturno.reasignarTurno(token, reasignarDestino.id, {
+        sala_destino_id: Number(salaDestinoReasignId),
+        ventanilla_destino_id: ventanillaId,
+      });
+      toast.success(
+        `Ficha ${reasignarDestino.codigo_ficha} reasignada a ${salaNombre} · ${ventLabel}.`,
+      );
+      setReasignarDestino(null);
+      if (isFichasOpen) await fetchFichasHoy();
+      else {
+        setNeedsRefresh(true);
+        void refreshFichasBadgeOnly();
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Error al reasignar");
+    } finally {
+      setGuardandoReasignDestino(false);
     }
   };
 
@@ -713,8 +805,21 @@ export default function RecepcionPage() {
         <div className="mx-auto flex max-w-7xl flex-col gap-6 p-4">
           <section
             data-tour="recepcion-card-emision"
-            className="w-full rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
+            className="relative w-full rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
           >
+            {generandoFicha ? (
+              <div
+                aria-live="polite"
+                className="absolute inset-0 z-20 flex select-none flex-col items-center justify-center gap-2 rounded-2xl bg-white/80 backdrop-blur-[1px]"
+              >
+                <AdminLoader
+                  mensaje="Generando ficha..."
+                  subtitulo=""
+                  variant="compact"
+                  className="min-h-0 py-4"
+                />
+              </div>
+            ) : null}
             <h2 className="text-lg font-semibold text-slate-800">Emisión de ficha</h2>
             <form className="mt-5 space-y-5" onSubmit={generarFicha}>
               <div data-tour="recepcion-prioridad">
@@ -877,10 +982,20 @@ export default function RecepcionPage() {
               <button
                 type="submit"
                 data-tour="recepcion-generar-ficha"
-                disabled={!puedeGenerarFicha}
+                disabled={!puedeGenerarFicha || generandoFicha}
                 className="w-full rounded-xl bg-[#E11D48] py-3.5 text-base font-semibold text-white hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                Generar ficha
+                {generandoFicha ? (
+                  <span className="inline-flex items-center justify-center gap-2">
+                    <span
+                      className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white"
+                      aria-hidden
+                    />
+                    <span>Generando ficha...</span>
+                  </span>
+                ) : (
+                  "Generar ficha"
+                )}
               </button>
             </form>
           </section>
@@ -993,6 +1108,7 @@ export default function RecepcionPage() {
                                     <th className="whitespace-nowrap px-4 py-3">Sala / Piso</th>
                                     <th className="whitespace-nowrap px-4 py-3">EPS</th>
                                     <th className="whitespace-nowrap px-4 py-3">Prioridad</th>
+                                    <th className="whitespace-nowrap px-4 py-3">Ventanilla</th>
                                     <th className="whitespace-nowrap px-4 py-3">Hora</th>
                                     <th className="whitespace-nowrap px-4 py-3">Estado</th>
                                     <th className="whitespace-nowrap px-4 py-3">Acciones</th>
@@ -1001,12 +1117,14 @@ export default function RecepcionPage() {
                                 <tbody className="divide-y divide-gray-100">
                                   {fichasPaginadas.length === 0 ? (
                                     <tr>
-                                      <td colSpan={8} className="px-4 py-8 text-center text-slate-500">
+                                      <td colSpan={9} className="px-4 py-8 text-center text-slate-500">
                                         Ningún resultado con los filtros actuales.
                                       </td>
                                     </tr>
                                   ) : (
-                                    fichasPaginadas.map((t) => (
+                                    fichasPaginadas.map((t) => {
+                                      const ventanillaLabel = etiquetaVentanillaFicha(t);
+                                      return (
                                       <tr key={t.id} className="hover:bg-slate-50/80">
                                         <td className="whitespace-nowrap px-4 py-3 font-bold text-rose-600">
                                           {t.codigo_ficha}
@@ -1022,6 +1140,15 @@ export default function RecepcionPage() {
                                         </td>
                                         <td className="px-4 py-3 text-slate-700">{t.nombre_eps}</td>
                                         <td className="px-4 py-3 text-slate-600">{t.prioridad_nombre}</td>
+                                        <td className="px-4 py-3">
+                                          {ventanillaLabel ? (
+                                            <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
+                                              {ventanillaLabel}
+                                            </span>
+                                          ) : (
+                                            <span className="text-slate-400">—</span>
+                                          )}
+                                        </td>
                                         <td className="whitespace-nowrap px-4 py-3">
                                           {formatDigiturnoTimeBogota(t.fecha_recepcion)}
                                         </td>
@@ -1048,10 +1175,20 @@ export default function RecepcionPage() {
                                             >
                                               Reasignar letra
                                             </button>
+                                            {puedeReasignarVentanillaPiso(t) ? (
+                                              <button
+                                                type="button"
+                                                className="text-xs font-medium text-indigo-700 hover:underline"
+                                                onClick={() => abrirReasignarVentanillaPiso(t)}
+                                              >
+                                                Reasignar ventanilla / piso
+                                              </button>
+                                            ) : null}
                                           </div>
                                         </td>
                                       </tr>
-                                    ))
+                                    );
+                                    })
                                   )}
                                 </tbody>
                               </table>
@@ -1120,11 +1257,7 @@ export default function RecepcionPage() {
       )}
 
       {consultaCncit?.encontrado && (
-        <CncitPacienteModal
-          data={consultaCncit}
-          onClose={() => setConsultaCncit(null)}
-          onContinue={() => setConsultaCncit(null)}
-        />
+        <CncitPacienteModal data={consultaCncit} onClose={() => setConsultaCncit(null)} />
       )}
 
       <Modal open={!!ticket} title="Ficha generada" onClose={() => setTicket(null)} onSubmit={(e) => { e.preventDefault(); setTicket(null); }} submitLabel="Listo">
@@ -1152,6 +1285,76 @@ export default function RecepcionPage() {
               Imprimir ticket
             </button>
           </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={!!reasignarDestino}
+        title="Reasignar ventanilla / piso"
+        onClose={() => {
+          if (guardandoReasignDestino) return;
+          setReasignarDestino(null);
+        }}
+        onSubmit={submitReasignarVentanillaPiso}
+        submitLabel="Confirmar reasignación"
+        saving={guardandoReasignDestino}
+        savingLabel="Reasignando…"
+      >
+        {reasignarDestino ? (
+          <p className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700">
+            Ficha{" "}
+            <span className="font-semibold text-rose-600">{reasignarDestino.codigo_ficha}</span>
+            {" · "}
+            CC {reasignarDestino.paciente_cedula || "—"}
+            {" · "}
+            Sala actual:{" "}
+            <span className="font-medium">
+              {reasignarDestino.sala_nombre?.trim() ||
+                salaNombreById.get(reasignarDestino.sala_id) ||
+                "—"}
+            </span>
+          </p>
+        ) : null}
+        {cargandoDestinosReasign ? (
+          <p className="text-sm text-slate-500">Cargando pisos y ventanillas…</p>
+        ) : (
+          <>
+            <label className="block text-sm text-slate-600">
+              Sala / Piso destino
+              <CustomSelect
+                className="mt-1"
+                value={salaDestinoReasignId}
+                searchable
+                options={(destinosReasignacion?.salas ?? []).map((s) => ({
+                  value: s.sala_id,
+                  label: s.sala_nombre,
+                }))}
+                onChange={(v) => {
+                  setSalaDestinoReasignId(Number(v));
+                  setVentanillaDestinoReasignKey("");
+                }}
+              />
+            </label>
+            <label className="mt-3 block text-sm text-slate-600">
+              Ventanilla destino
+              <CustomSelect
+                className="mt-1"
+                value={ventanillaDestinoReasignKey}
+                searchable
+                options={[
+                  {
+                    value: "cola",
+                    label: "General (cualquier ventanilla de la sala)",
+                  },
+                  ...ventanillasDestinoReasign.map((v) => ({
+                    value: String(v.id),
+                    label: formatVentanillaLabel(v.numero),
+                  })),
+                ]}
+                onChange={(v) => setVentanillaDestinoReasignKey(String(v))}
+              />
+            </label>
+          </>
         )}
       </Modal>
 
@@ -1223,61 +1426,6 @@ function CedulaInput({
       >
         {loading ? "Consultando…" : "Consultar"}
       </button>
-    </div>
-  );
-}
-
-function CncitPacienteModal({
-  data,
-  onClose,
-  onContinue,
-}: {
-  data: PacienteDigiturnoConsulta;
-  onClose: () => void;
-  onContinue: () => void;
-}) {
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-sm"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="cncit-modal-title"
-    >
-      <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white shadow-xl">
-        <div className="flex items-start justify-between gap-3 border-b border-gray-100 px-5 py-4">
-          <div className="flex gap-3">
-            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-emerald-50 text-lg text-emerald-600">
-              ✓
-            </span>
-            <div>
-              <h3 id="cncit-modal-title" className="text-base font-semibold text-slate-900">
-                Paciente encontrado en agenda (CNCIT)
-              </h3>
-              <p className="text-xs text-slate-500">Verifique los datos antes de generar la ficha.</p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-            aria-label="Cerrar"
-          >
-            ✕
-          </button>
-        </div>
-        <div className="px-5 py-4 pt-0">
-          <PacienteConsultaCncitPanel data={data} showTopDivider={false} />
-        </div>
-        <div className="border-t border-gray-100 px-5 py-4">
-          <button
-            type="button"
-            onClick={onContinue}
-            className="w-full rounded-xl bg-[#E11D48] py-3 font-semibold text-white hover:bg-rose-700"
-          >
-            Aceptar y continuar
-          </button>
-        </div>
-      </div>
     </div>
   );
 }

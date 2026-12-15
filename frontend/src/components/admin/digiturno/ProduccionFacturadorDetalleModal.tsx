@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   Chart as ChartJS,
@@ -10,20 +10,58 @@ import {
   Legend,
 } from "chart.js";
 import { Bar } from "react-chartjs-2";
-import { FileSpreadsheet, X } from "lucide-react";
+import { ChevronDown, ChevronUp, FileSpreadsheet, X } from "lucide-react";
 
-import { formatDigiturnoDateTimeSecondsBogota } from "../../../lib/dateBogota";
+import {
+  BOGOTA_TZ,
+  formatDigiturnoDateTimeSecondsBogota,
+  parseDigiturnoTimestamp,
+} from "../../../lib/dateBogota";
 import { formatDurationHoursMin, formatDurationMinutesSeconds } from "../../../lib/formatDuration";
 import {
   downloadProduccionFacturadorIndividualExcel,
   type ProduccionExcelFiltros,
 } from "../../../lib/produccionFacturacionExcel";
 import { buildVisiblePages } from "../../../lib/pagination";
-import type { ProduccionFacturacionFacturadorRow } from "../../../types";
+import type { ProduccionFacturacionFacturadorRow, ProduccionFacturacionUbicacionRow } from "../../../types";
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend);
 
 const PAGE_SIZE = 10;
+
+function formatPeriodoBadge(filtros: ProduccionExcelFiltros): string {
+  const fmt = (iso: string) => {
+    const [y, m, d] = iso.split("-");
+    return `${d}/${m}/${y}`;
+  };
+  if (filtros.fechaInicio === filtros.fechaFin) {
+    return `Período: ${fmt(filtros.fechaInicio)}`;
+  }
+  return `Período: ${fmt(filtros.fechaInicio)} → ${fmt(filtros.fechaFin)}`;
+}
+
+function formatHoraColombiaConSegundos(iso: string): string {
+  return new Intl.DateTimeFormat("es-CO", {
+    timeZone: BOGOTA_TZ,
+    hour: "numeric",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: true,
+  }).format(parseDigiturnoTimestamp(iso));
+}
+
+function formatFechaDisplay(fechaTexto?: string | null, fechaIso?: string | null): string {
+  if (fechaTexto?.trim()) return fechaTexto.trim();
+  if (fechaIso) {
+    const [y, m, d] = fechaIso.split("-");
+    return `${d}/${m}/${y}`;
+  }
+  return "—";
+}
+
+function ubicacionFechaLabel(u: ProduccionFacturacionUbicacionRow): string {
+  return formatFechaDisplay(u.fecha, u.fecha_iso);
+}
 
 export function ProduccionFacturadorDetalleModal({
   open,
@@ -37,9 +75,21 @@ export function ProduccionFacturadorDetalleModal({
   onClose: () => void;
 }) {
   const [page, setPage] = useState(1);
+  const [ubicOpen, setUbicOpen] = useState(false);
+  const [ubicPage, setUbicPage] = useState(1);
+  const [pausasOpen, setPausasOpen] = useState(false);
+  const [pausasPage, setPausasPage] = useState(1);
+  const [horaOpen, setHoraOpen] = useState(false);
 
   useEffect(() => {
-    if (open) setPage(1);
+    if (open) {
+      setPage(1);
+      setUbicOpen(false);
+      setUbicPage(1);
+      setPausasOpen(false);
+      setPausasPage(1);
+      setHoraOpen(false);
+    }
   }, [open, row?.usuario_id]);
 
   useEffect(() => {
@@ -61,24 +111,34 @@ export function ProduccionFacturadorDetalleModal({
   }, [open]);
 
   const turnos = row?.turnos_detalle ?? [];
+  const ubicaciones = row?.ubicaciones ?? [];
+  const pausas = row?.desconexiones_detalle ?? [];
+
   const totalPages = Math.max(1, Math.ceil(turnos.length / PAGE_SIZE));
   const slice = turnos.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
-  const visiblePages = useMemo(() => buildVisiblePages(page, totalPages), [page, totalPages]);
+
+  const ubicTotalPages = Math.max(1, Math.ceil(ubicaciones.length / PAGE_SIZE));
+  const ubicSlice = ubicaciones.slice((ubicPage - 1) * PAGE_SIZE, ubicPage * PAGE_SIZE);
+
+  const pausasTotalPages = Math.max(1, Math.ceil(pausas.length / PAGE_SIZE));
+  const pausasSlice = pausas.slice((pausasPage - 1) * PAGE_SIZE, pausasPage * PAGE_SIZE);
 
   const chartData = useMemo(() => {
     if (!row) return null;
-    const labels = row.distribucion_horaria.map((h) => h.hora);
+    const dist = row.distribucion_horaria;
+    if (!dist.length) return null;
+    const labels = dist.map((h) => h.etiqueta ?? h.hora);
     return {
       labels,
       datasets: [
         {
           label: "Llamados",
-          data: row.distribucion_horaria.map((h) => h.llamados),
+          data: dist.map((h) => h.llamados),
           backgroundColor: "rgba(225, 29, 72, 0.75)",
         },
         {
           label: "Facturados",
-          data: row.distribucion_horaria.map((h) => h.facturados),
+          data: dist.map((h) => h.facturados),
           backgroundColor: "rgba(16, 185, 129, 0.75)",
         },
       ],
@@ -102,13 +162,16 @@ export function ProduccionFacturadorDetalleModal({
               {row.nombre_completo}{" "}
               <span className="text-sm font-medium text-slate-500">@{row.username}</span>
             </p>
+            <p className="mt-2 inline-flex rounded-lg bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-800">
+              {formatPeriodoBadge(excelFiltros)}
+            </p>
           </div>
           <button type="button" onClick={onClose} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" aria-label="Cerrar">
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
+        <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Metric label="Total llamados" value={String(row.total_llamados)} sub={`${row.rellamados} rellamados`} />
             <Metric label="Facturados" value={String(row.facturados)} sub={`${row.tasa_efectividad_pct}% efectividad`} />
@@ -124,15 +187,18 @@ export function ProduccionFacturadorDetalleModal({
             />
           </div>
 
-          {(row.ubicaciones?.length ?? 0) > 0 && (
-            <div className="rounded-xl border border-slate-200 p-4">
-              <h3 className="text-sm font-semibold text-slate-800">
-                Actividad por Sede y Ventanilla en el período
-              </h3>
-              <div className="mt-3 overflow-x-auto">
+          {ubicaciones.length > 0 && (
+            <DetalleAccordion
+              title="Actividad por Sede y Ventanilla en el período"
+              countLabel={`${ubicaciones.length} ${ubicaciones.length === 1 ? "registro" : "registros"}`}
+              open={ubicOpen}
+              onToggle={() => setUbicOpen((o) => !o)}
+            >
+              <div className="overflow-x-auto">
                 <table className="min-w-full text-sm">
                   <thead className="text-left text-xs uppercase text-slate-500">
                     <tr>
+                      <th className="py-1 pr-2">Fecha</th>
                       <th className="py-1 pr-2">Sede</th>
                       <th className="py-1 pr-2">Sala / Piso</th>
                       <th className="py-1 pr-2">Ventanilla</th>
@@ -143,8 +209,17 @@ export function ProduccionFacturadorDetalleModal({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-slate-700">
-                    {row.ubicaciones!.map((u, i) => (
-                      <tr key={`${u.sede_id}-${u.sala_id}-${u.ventanilla_id}-${i}`}>
+                    {ubicSlice.map((u, i) => (
+                      <tr key={`${u.fecha_iso}-${u.sede_id}-${u.sala_id}-${u.ventanilla_id}-${i}`}>
+                        <td className="py-1.5 pr-2 whitespace-nowrap">
+                          <span className="font-medium">{ubicacionFechaLabel(u)}</span>
+                          {u.hora_inicio_estancia && (
+                            <span className="mt-0.5 block text-xs text-slate-500">
+                              {u.hora_inicio_estancia}
+                              {u.hora_fin_estancia ? ` – ${u.hora_fin_estancia}` : ""}
+                            </span>
+                          )}
+                        </td>
                         <td className="py-1.5 pr-2">{u.sede_nombre}</td>
                         <td className="py-1.5 pr-2">{u.sala_nombre}</td>
                         <td className="py-1.5 pr-2">{u.ventanilla ?? u.ventanilla_numero ?? "—"}</td>
@@ -160,18 +235,28 @@ export function ProduccionFacturadorDetalleModal({
                   </tbody>
                 </table>
               </div>
-            </div>
+              <SectionPagination
+                page={ubicPage}
+                totalPages={ubicTotalPages}
+                onPageChange={setUbicPage}
+                ariaLabel="Paginación actividad sede y ventanilla"
+              />
+            </DetalleAccordion>
           )}
 
-          {(row.desconexiones_detalle?.length ?? 0) > 0 && (
-            <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-4">
-              <h3 className="text-sm font-semibold text-amber-950">
-                Registro de desconexiones / pausas (Hora Colombia)
-              </h3>
-              <div className="mt-3 overflow-x-auto">
+          {pausas.length > 0 && (
+            <DetalleAccordion
+              title="Registro de desconexiones / pausas (Hora Colombia)"
+              countLabel={`${pausas.length} ${pausas.length === 1 ? "registro" : "registros"}`}
+              open={pausasOpen}
+              onToggle={() => setPausasOpen((o) => !o)}
+              variant="amber"
+            >
+              <div className="overflow-x-auto">
                 <table className="min-w-full text-sm">
                   <thead className="text-left text-xs uppercase text-amber-900/70">
                     <tr>
+                      <th className="py-1 pr-2">Fecha</th>
                       <th className="py-1 pr-2">Motivo</th>
                       <th className="py-1 pr-2">Ventanilla</th>
                       <th className="py-1 pr-2">Inicio</th>
@@ -180,18 +265,21 @@ export function ProduccionFacturadorDetalleModal({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-amber-100/80 text-slate-800">
-                    {row.desconexiones_detalle.map((d) => (
+                    {pausasSlice.map((d) => (
                       <tr key={d.id}>
+                        <td className="py-1.5 pr-2 font-medium whitespace-nowrap">
+                          {formatFechaDisplay(d.fecha, d.fecha_iso)}
+                        </td>
                         <td className="py-1.5 pr-2">{d.motivo ?? "—"}</td>
                         <td className="py-1.5 pr-2">{d.ventanilla}</td>
                         <td className="py-1.5 pr-2 tabular-nums whitespace-nowrap">
-                          {d.hora_inicio ? formatDigiturnoDateTimeSecondsBogota(d.hora_inicio) : "—"}
+                          {d.hora_inicio ? formatHoraColombiaConSegundos(d.hora_inicio) : "—"}
                         </td>
                         <td className="py-1.5 pr-2 tabular-nums whitespace-nowrap">
                           {d.en_curso
                             ? "En curso"
                             : d.hora_fin
-                              ? formatDigiturnoDateTimeSecondsBogota(d.hora_fin)
+                              ? formatHoraColombiaConSegundos(d.hora_fin)
                               : "—"}
                         </td>
                         <td className="py-1.5">{d.duracion_texto ?? "—"}</td>
@@ -200,24 +288,34 @@ export function ProduccionFacturadorDetalleModal({
                   </tbody>
                 </table>
               </div>
-            </div>
+              <SectionPagination
+                page={pausasPage}
+                totalPages={pausasTotalPages}
+                onPageChange={setPausasPage}
+                ariaLabel="Paginación pausas"
+              />
+            </DetalleAccordion>
           )}
 
           {chartData && (
-            <div className="rounded-xl border border-slate-200 p-4">
-              <h3 className="text-sm font-semibold text-slate-800">Actividad por hora (Colombia)</h3>
-              <div className="mt-3 h-56">
+            <DetalleAccordion
+              title="Actividad por hora (Colombia)"
+              countLabel="Gráfico"
+              open={horaOpen}
+              onToggle={() => setHoraOpen((o) => !o)}
+            >
+              <div className="h-56">
                 <Bar
                   data={chartData}
                   options={{
                     responsive: true,
                     maintainAspectRatio: false,
                     plugins: { legend: { position: "bottom" } },
-                    scales: { x: { ticks: { maxTicksLimit: 12 } } },
+                    scales: { x: { ticks: { maxTicksLimit: 18 } } },
                   }}
                 />
               </div>
-            </div>
+            </DetalleAccordion>
           )}
 
           <div className="overflow-x-auto rounded-xl border border-slate-200">
@@ -260,26 +358,13 @@ export function ProduccionFacturadorDetalleModal({
           </div>
 
           {totalPages > 1 && (
-            <nav className="flex flex-wrap justify-end gap-1" aria-label="Paginación turnos">
-              {visiblePages.map((p, i) =>
-                p === "ellipsis" ? (
-                  <span key={`e-${i}`} className="px-2 text-slate-400">
-                    …
-                  </span>
-                ) : (
-                  <button
-                    key={p}
-                    type="button"
-                    onClick={() => setPage(p)}
-                    className={`min-w-[2rem] rounded-lg px-2 py-1 text-sm font-semibold ${
-                      p === page ? "bg-rose-600 text-white" : "border border-slate-200 text-slate-700"
-                    }`}
-                  >
-                    {p}
-                  </button>
-                ),
-              )}
-            </nav>
+            <SectionPagination
+              page={page}
+              totalPages={totalPages}
+              onPageChange={setPage}
+              ariaLabel="Paginación turnos"
+              useVisiblePages
+            />
           )}
         </div>
 
@@ -303,6 +388,118 @@ export function ProduccionFacturadorDetalleModal({
       </div>
     </div>,
     document.body,
+  );
+}
+
+function DetalleAccordion({
+  title,
+  countLabel,
+  open,
+  onToggle,
+  variant = "default",
+  children,
+}: {
+  title: string;
+  countLabel: string;
+  open: boolean;
+  onToggle: () => void;
+  variant?: "default" | "amber";
+  children: ReactNode;
+}) {
+  const border = variant === "amber" ? "border-amber-200 bg-amber-50/40" : "border-slate-200 bg-white";
+  const titleClass = variant === "amber" ? "text-amber-950" : "text-slate-800";
+
+  return (
+    <div className={`rounded-xl border ${border} overflow-hidden`}>
+      <button
+        type="button"
+        onClick={onToggle}
+        className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-slate-50/80"
+        aria-expanded={open}
+      >
+        <div className="min-w-0">
+          <h3 className={`text-sm font-semibold ${titleClass}`}>{title}</h3>
+          <span className="mt-0.5 inline-flex rounded-md bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600">
+            {countLabel}
+          </span>
+        </div>
+        <span className="flex shrink-0 items-center gap-1 text-xs font-semibold text-rose-600">
+          {open ? (
+            <>
+              Ocultar <ChevronUp className="h-4 w-4" aria-hidden />
+            </>
+          ) : (
+            <>
+              Mostrar <ChevronDown className="h-4 w-4" aria-hidden />
+            </>
+          )}
+        </span>
+      </button>
+      {open && <div className="border-t border-slate-100/80 px-4 pb-4 pt-3">{children}</div>}
+    </div>
+  );
+}
+
+function SectionPagination({
+  page,
+  totalPages,
+  onPageChange,
+  ariaLabel,
+  useVisiblePages = false,
+}: {
+  page: number;
+  totalPages: number;
+  onPageChange: (p: number) => void;
+  ariaLabel: string;
+  useVisiblePages?: boolean;
+}) {
+  const visiblePages = useMemo(() => buildVisiblePages(page, totalPages), [page, totalPages]);
+  if (totalPages <= 1) return null;
+
+  return (
+    <nav className="mt-3 flex flex-wrap items-center justify-between gap-2" aria-label={ariaLabel}>
+      <span className="text-xs text-slate-500">
+        {page} / {totalPages} · 10 / pág.
+      </span>
+      <div className="flex flex-wrap items-center gap-1">
+        <button
+          type="button"
+          disabled={page <= 1}
+          onClick={() => onPageChange(page - 1)}
+          className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 disabled:opacity-40"
+        >
+          Anterior
+        </button>
+        {useVisiblePages
+          ? visiblePages.map((p, i) =>
+              p === "ellipsis" ? (
+                <span key={`e-${i}`} className="px-1 text-slate-400">
+                  …
+                </span>
+              ) : (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => onPageChange(p)}
+                  className={`min-w-[2rem] rounded-lg px-2 py-1 text-sm font-semibold ${
+                    p === page ? "bg-rose-600 text-white" : "border border-slate-200 text-slate-700"
+                  }`}
+                >
+                  {p}
+                </button>
+              ),
+            )
+          : null}
+        <button
+          type="button"
+          disabled={page >= totalPages}
+          onClick={() => onPageChange(page + 1)}
+          className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 disabled:opacity-40"
+        >
+          Siguiente
+        </button>
+      </div>
+    </nav>
   );
 }
 

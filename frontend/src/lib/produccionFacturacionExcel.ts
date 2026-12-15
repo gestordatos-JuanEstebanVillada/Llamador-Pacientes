@@ -397,7 +397,7 @@ function buildUbicacionDiariaRows(facturadores: ProduccionFacturacionFacturadorR
   }
 
   const sorted = [...map.values()].sort((a, b) => {
-    const day = compareDayKey(a.parts.dayKey, b.parts.dayKey);
+    const day = compareDayKey(b.parts.dayKey, a.parts.dayKey);
     if (day !== 0) return day;
     const name = a.nombre.localeCompare(b.nombre, "es");
     if (name !== 0) return name;
@@ -473,9 +473,9 @@ function buildTurnosRows(facturadores: ProduccionFacturacionFacturadorRow[]): Ce
   }
 
   items.sort((a, b) => {
-    const day = compareDayKey(a.parts.dayKey, b.parts.dayKey);
+    const day = compareDayKey(b.parts.dayKey, a.parts.dayKey);
     if (day !== 0) return day;
-    return a.sortMs - b.sortMs;
+    return b.sortMs - a.sortMs;
   });
 
   return items.map((x) => x.row);
@@ -496,14 +496,18 @@ function buildPausasRows(facturadores: ProduccionFacturacionFacturadorRow[]): Ce
       const dur =
         d.duracion_texto ??
         (d.duracion_seg != null ? formatDurationMinutesSeconds(d.duracion_seg) : "");
+      const fechaCel =
+        d.fecha ??
+        parts.fecha ??
+        (d.fecha_iso ? d.fecha_iso.split("-").reverse().join("/") : "");
       items.push({
         parts,
         sortMs,
         row: [
-          parts.fecha,
-          parts.anio,
-          parts.mes,
-          parts.dia,
+          fechaCel,
+          d.fecha_iso ? d.fecha_iso.slice(0, 4) : parts.anio,
+          d.fecha_iso ? d.fecha_iso.slice(5, 7) : parts.mes,
+          d.fecha_iso ? d.fecha_iso.slice(8, 10) : parts.dia,
           f.nombre_completo,
           `@${f.username}`,
           d.sede,
@@ -519,9 +523,9 @@ function buildPausasRows(facturadores: ProduccionFacturacionFacturadorRow[]): Ce
   }
 
   items.sort((a, b) => {
-    const day = compareDayKey(a.parts.dayKey, b.parts.dayKey);
+    const day = compareDayKey(b.parts.dayKey, a.parts.dayKey);
     if (day !== 0) return day;
-    return a.sortMs - b.sortMs;
+    return b.sortMs - a.sortMs;
   });
 
   return items.map((x) => x.row);

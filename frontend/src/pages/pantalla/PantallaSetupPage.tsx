@@ -1,5 +1,6 @@
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
+import { Check, ChevronDown } from "lucide-react";
 
 import { BrandLogo } from "../../components/BrandLogo";
 import { CustomSelect } from "../../components/ui/CustomSelect";
@@ -20,6 +21,8 @@ const MODO_OPCIONES: { value: PantallaModoVisualizacion; label: string }[] = [
   { value: "AMBOS", label: "Ambos (médico + facturación)" },
 ];
 
+const MODO_MENU_ESTIMATED_HEIGHT = 165;
+
 export default function PantallaSetupPage() {
   const { token, rol, username, logout, isAuthenticated } = useAuth();
   const navigate = useNavigate();
@@ -30,6 +33,57 @@ export default function PantallaSetupPage() {
   const [modoVisualizacion, setModoVisualizacion] = useState<PantallaModoVisualizacion>("LLAMADOR");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const modoSelectId = useId();
+  const modoDropdownRef = useRef<HTMLDivElement>(null);
+  const [modoOpen, setModoOpen] = useState(false);
+  const [modoOpenUpward, setModoOpenUpward] = useState(false);
+
+  const modoLabelSeleccionado = useMemo(
+    () => MODO_OPCIONES.find((o) => o.value === modoVisualizacion)?.label ?? "",
+    [modoVisualizacion],
+  );
+
+  const updateModoDropdownPlacement = useCallback(() => {
+    const rect = modoDropdownRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const spaceAbove = rect.top;
+    setModoOpenUpward(spaceBelow < MODO_MENU_ESTIMATED_HEIGHT && spaceAbove > spaceBelow);
+  }, []);
+
+  const closeModoDropdown = useCallback(() => setModoOpen(false), []);
+
+  useLayoutEffect(() => {
+    if (!modoOpen) return;
+    updateModoDropdownPlacement();
+    const onResize = () => updateModoDropdownPlacement();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, [modoOpen, updateModoDropdownPlacement]);
+
+  useEffect(() => {
+    if (!modoOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeModoDropdown();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [modoOpen, closeModoDropdown]);
+
+  useEffect(() => {
+    if (!modoOpen) return;
+    const onMouse = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (modoDropdownRef.current?.contains(t)) return;
+      closeModoDropdown();
+    };
+    document.addEventListener("mousedown", onMouse);
+    return () => document.removeEventListener("mousedown", onMouse);
+  }, [modoOpen, closeModoDropdown]);
 
   useEffect(() => {
     if (!token) return;
@@ -164,14 +218,87 @@ export default function PantallaSetupPage() {
             />
           </label>
 
-          <label className="block text-sm font-medium text-slate-700">
+          <label className="block text-sm font-medium text-slate-700" htmlFor={modoSelectId}>
             Modo de visualización en esta TV
-            <CustomSelect
-              className="mt-1"
-              value={modoVisualizacion}
-              options={MODO_OPCIONES}
-              onChange={(v) => setModoVisualizacion(v as PantallaModoVisualizacion)}
-            />
+            <div ref={modoDropdownRef} className="relative mt-1 w-full">
+              <button
+                id={modoSelectId}
+                type="button"
+                aria-haspopup="listbox"
+                aria-expanded={modoOpen}
+                aria-controls={modoOpen ? `${modoSelectId}-listbox` : undefined}
+                onClick={() => {
+                  setModoOpen((o) => {
+                    const next = !o;
+                    if (next) {
+                      requestAnimationFrame(() => updateModoDropdownPlacement());
+                    }
+                    return next;
+                  });
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setModoOpen((o) => !o);
+                  }
+                  if (e.key === "Escape" && modoOpen) {
+                    e.preventDefault();
+                    closeModoDropdown();
+                  }
+                }}
+                className={`flex h-10 w-full items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-sm font-medium transition-colors ${
+                  modoOpen
+                    ? "border-rose-500 bg-white text-slate-800 ring-2 ring-rose-500/15"
+                    : "border-slate-200 bg-white text-slate-800 hover:border-slate-300"
+                }`}
+              >
+                <span className="min-w-0 flex-1 truncate text-left">{modoLabelSeleccionado}</span>
+                <ChevronDown
+                  className={`h-4 w-4 shrink-0 text-slate-400 transition-transform duration-200 ${
+                    modoOpen ? "rotate-180" : ""
+                  }`}
+                  aria-hidden
+                />
+              </button>
+              {modoOpen && (
+                <div
+                  role="listbox"
+                  id={`${modoSelectId}-listbox`}
+                  className={`absolute left-0 right-0 z-50 overflow-hidden rounded-xl border border-slate-200/90 bg-white py-1.5 shadow-xl shadow-slate-900/10 ${
+                    modoOpenUpward ? "bottom-full mb-1.5" : "top-full mt-1.5"
+                  }`}
+                >
+                  <ul className="py-0.5">
+                    {MODO_OPCIONES.map((opt) => {
+                      const isSelected = opt.value === modoVisualizacion;
+                      return (
+                        <li key={opt.value}>
+                          <button
+                            type="button"
+                            role="option"
+                            aria-selected={isSelected}
+                            onClick={() => {
+                              setModoVisualizacion(opt.value);
+                              closeModoDropdown();
+                            }}
+                            className={`mx-1.5 flex w-[calc(100%-0.75rem)] cursor-pointer items-center justify-between gap-2 rounded-lg px-3.5 py-2 text-sm transition-colors ${
+                              isSelected
+                                ? "bg-rose-50/90 font-semibold text-rose-700"
+                                : "text-slate-800 hover:bg-slate-50 hover:text-slate-900"
+                            }`}
+                          >
+                            <span className="min-w-0 truncate text-left">{opt.label}</span>
+                            {isSelected ? (
+                              <Check className="h-4 w-4 shrink-0 text-rose-600" aria-hidden />
+                            ) : null}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+            </div>
           </label>
           {error && <p className="text-sm text-red-600">{error}</p>}
           <button

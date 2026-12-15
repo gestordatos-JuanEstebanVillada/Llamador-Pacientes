@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Eye, FileSpreadsheet, Search, X } from "lucide-react";
 import { useOutletContext } from "react-router-dom";
 import toast from "react-hot-toast";
@@ -7,12 +7,10 @@ import { api } from "../../../lib/api";
 import { formatDigiturnoTimeBogota } from "../../../lib/dateBogota";
 import { formatDurationSeconds } from "../../../lib/formatDuration";
 import { buildVisiblePages } from "../../../lib/pagination";
-import type { DigiturnoTrazabilidadPaciente, DigiturnoTrazabilidadResumen } from "../../../types";
+import { trazabilidadPacienteMatchesSearch } from "../../../lib/searchText";
+import type { DigiturnoTrazabilidadPaciente } from "../../../types";
 import type { TrazabilidadOutletContext as Ctx } from "./TrazabilidadDigiturnoLayout";
-import {
-  downloadTrazabilidadPacientesListExcel,
-  fetchAllTrazabilidadPacientes,
-} from "../../../lib/trazabilidadPacientesExcel";
+import { downloadTrazabilidadPacientesListExcel } from "../../../lib/trazabilidadPacientesExcel";
 import { AdminLoader } from "../AdminLoader";
 import { CustomSelect } from "../../ui/CustomSelect";
 import { TrazabilidadPacienteDetalleModal } from "./TrazabilidadPacienteDetalleModal";
@@ -59,38 +57,35 @@ function EstadoBadge({ estado }: { estado: string }) {
 }
 
 export function TrazabilidadPacientesView() {
-  const { token, fechaInicio, fechaFin, sedeId, refreshNonce } = useOutletContext<Ctx>();
-  const [resumenMedicos, setResumenMedicos] = useState<DigiturnoTrazabilidadResumen | null>(null);
-  const [pacientes, setPacientes] = useState<DigiturnoTrazabilidadPaciente[]>([]);
+  const { token, fechaInicio, fechaFin, sedeId, refreshNonce, refreshForce } = useOutletContext<Ctx>();
+  const [allPacientes, setAllPacientes] = useState<DigiturnoTrazabilidadPaciente[]>([]);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
-  const [total, setTotal] = useState(0);
-  const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(false);
   const [estadoFiltro, setEstadoFiltro] = useState<(typeof ESTADO_OPCIONES)[number]["value"]>("TODOS");
   const [medicoFiltro, setMedicoFiltro] = useState<number | "">("");
-  const [searchInput, setSearchInput] = useState("");
-  const [searchDebounced, setSearchDebounced] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
   const [modalTurnoId, setModalTurnoId] = useState<number | null>(null);
   const [modalFichas, setModalFichas] = useState<DigiturnoTrazabilidadPaciente[]>([]);
+  const [modalLoadingDetalle, setModalLoadingDetalle] = useState(false);
   const [exporting, setExporting] = useState(false);
-
-  useEffect(() => {
-    const t = window.setTimeout(() => setSearchDebounced(searchInput.trim()), 350);
-    return () => window.clearTimeout(t);
-  }, [searchInput]);
+  const detalleAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     setPage(1);
-  }, [fechaInicio, fechaFin, sedeId, estadoFiltro, medicoFiltro, searchDebounced, pageSize, refreshNonce]);
+  }, [fechaInicio, fechaFin, sedeId, estadoFiltro, medicoFiltro, pageSize, refreshNonce]);
 
-  const medicoOptions = useMemo(
-    () =>
-      (resumenMedicos?.por_medico ?? [])
-        .filter((m) => m.medico_id != null)
-        .map((m) => ({ id: m.medico_id as number, nombre: m.medico_nombre })),
-    [resumenMedicos?.por_medico],
-  );
+  const medicoOptions = useMemo(() => {
+    const byId = new Map<number, string>();
+    for (const p of allPacientes) {
+      if (p.medico_id != null && p.medico_nombre) {
+        byId.set(p.medico_id, p.medico_nombre);
+      }
+    }
+    return [...byId.entries()]
+      .map(([id, nombre]) => ({ id, nombre }))
+      .sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
+  }, [allPacientes]);
 
   const medicoSelectOptions = useMemo(
     () => [
@@ -105,111 +100,138 @@ export function TrazabilidadPacientesView() {
     [],
   );
 
-  const cargar = useCallback(async () => {
-    setLoading(true);
-    try {
-      const common = {
-        fechaInicio,
-        fechaFin,
-        sedeId: sedeId === "" ? undefined : sedeId,
-      };
-      const [res, pac] = await Promise.all([
-        api.digiturno.trazabilidadResumen(token, common),
-        api.digiturno.trazabilidadPacientes(token, {
-          ...common,
-          medicoId: medicoFiltro === "" ? undefined : medicoFiltro,
-          estado: estadoFiltro,
-          search: searchDebounced || undefined,
-          page,
-          pageSize,
-        }),
-      ]);
-      setResumenMedicos(res);
-      const rows = pac.items ?? pac.data;
-      setPacientes(rows);
-      setTotal(pac.total ?? pac.total_records);
-      setTotalPages(pac.total_pages);
-      setPage(pac.page);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Error al cargar pacientes");
-    } finally {
-      setLoading(false);
-    }
-  }, [
-    token,
-    fechaInicio,
-    fechaFin,
-    sedeId,
-    medicoFiltro,
-    estadoFiltro,
-    searchDebounced,
-    page,
-    pageSize,
-  ]);
-
-  useEffect(() => {
-    void cargar();
-  }, [cargar]);
-
-  const visiblePages = useMemo(() => buildVisiblePages(page, totalPages), [page, totalPages]);
-  const inicio = total === 0 ? 0 : (page - 1) * pageSize + 1;
-  const fin = Math.min(page * pageSize, total);
-
-  const filtrosApi = useMemo(
+  const filtrosCarga = useMemo(
     () => ({
       fechaInicio,
       fechaFin,
       sedeId: sedeId === "" ? undefined : sedeId,
-      medicoId: medicoFiltro === "" ? undefined : medicoFiltro,
-      estado: estadoFiltro,
-      search: searchDebounced || undefined,
     }),
-    [fechaInicio, fechaFin, sedeId, medicoFiltro, estadoFiltro, searchDebounced],
+    [fechaInicio, fechaFin, sedeId],
   );
+
+  useEffect(() => {
+    const ac = new AbortController();
+    setLoading(true);
+    void (async () => {
+      try {
+        const res = await api.digiturno.trazabilidadPacientes(
+          token,
+          {
+            ...filtrosCarga,
+            estado: "TODOS",
+            listaCompleta: true,
+            refresh: refreshForce,
+          },
+          { signal: ac.signal },
+        );
+        if (ac.signal.aborted) return;
+        setAllPacientes(res.items ?? res.data ?? []);
+      } catch (e) {
+        if (ac.signal.aborted) return;
+        toast.error(e instanceof Error ? e.message : "Error al cargar pacientes");
+      } finally {
+        if (!ac.signal.aborted) setLoading(false);
+      }
+    })();
+    return () => ac.abort();
+  }, [token, filtrosCarga, refreshNonce, refreshForce]);
+
+  const registrosFiltrados = useMemo(() => {
+    let rows = allPacientes;
+    if (medicoFiltro !== "") {
+      rows = rows.filter((r) => r.medico_id === medicoFiltro);
+    }
+    if (estadoFiltro !== "TODOS") {
+      rows = rows.filter((r) => r.estado_trazabilidad === estadoFiltro);
+    }
+    if (!searchQuery.trim()) return rows;
+    return rows.filter((row) =>
+      trazabilidadPacienteMatchesSearch(row as unknown as Record<string, unknown>, searchQuery),
+    );
+  }, [allPacientes, medicoFiltro, estadoFiltro, searchQuery]);
+
+  const total = registrosFiltrados.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize) || 1);
+  const safePage = Math.min(page, totalPages);
+
+  useEffect(() => {
+    if (page !== safePage) setPage(safePage);
+  }, [page, safePage]);
+
+  const pacientes = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return registrosFiltrados.slice(start, start + pageSize);
+  }, [registrosFiltrados, safePage, pageSize]);
+
+  const visiblePages = useMemo(() => buildVisiblePages(safePage, totalPages), [safePage, totalPages]);
+  const inicio = total === 0 ? 0 : (safePage - 1) * pageSize + 1;
+  const fin = Math.min(safePage * pageSize, total);
 
   const abrirDetalle = useCallback(
-    async (row: DigiturnoTrazabilidadPaciente) => {
+    (row: DigiturnoTrazabilidadPaciente) => {
+      detalleAbortRef.current?.abort();
+      const ac = new AbortController();
+      detalleAbortRef.current = ac;
+
       setModalTurnoId(row.turno_id);
+      setModalFichas([row]);
+      setModalLoadingDetalle(true);
+
       const ced = row.cedula.trim();
       if (!ced) {
-        setModalFichas([row]);
+        setModalLoadingDetalle(false);
         return;
       }
-      try {
-        const rows = await fetchAllTrazabilidadPacientes(token, {
-          fechaInicio,
-          fechaFin,
-          sedeId: sedeId === "" ? undefined : sedeId,
-          medicoId: medicoFiltro === "" ? undefined : medicoFiltro,
-          estado: estadoFiltro,
-          search: ced,
-        });
-        const same = rows.filter((r) => r.cedula.trim() === ced);
-        setModalFichas(same.length > 0 ? same : [row]);
-      } catch {
-        const enPagina = pacientes.filter((p) => p.cedula.trim() === ced);
-        setModalFichas(enPagina.length > 0 ? enPagina : [row]);
-      }
+
+      void (async () => {
+        try {
+          const res = await api.digiturno.trazabilidadPacientesPorCedula(
+            token,
+            {
+              ...filtrosCarga,
+              cedula: ced,
+              medicoId: medicoFiltro === "" ? undefined : medicoFiltro,
+              estado: estadoFiltro,
+            },
+            { signal: ac.signal },
+          );
+          if (ac.signal.aborted) return;
+          const rows = res.data ?? [];
+          setModalFichas(rows.length > 0 ? rows : [row]);
+        } catch (e) {
+          if (ac.signal.aborted) return;
+          const locales = allPacientes.filter((p) => p.cedula.trim() === ced);
+          setModalFichas(locales.length > 0 ? locales : [row]);
+        } finally {
+          if (!ac.signal.aborted) setModalLoadingDetalle(false);
+        }
+      })();
     },
-    [token, fechaInicio, fechaFin, sedeId, medicoFiltro, estadoFiltro, pacientes],
+    [token, filtrosCarga, medicoFiltro, estadoFiltro, allPacientes],
   );
 
-  const exportarExcel = useCallback(async () => {
+  const exportarExcel = useCallback(() => {
     setExporting(true);
     try {
-      const rows = await fetchAllTrazabilidadPacientes(token, filtrosApi);
+      const rows = registrosFiltrados;
       if (rows.length === 0) {
         toast.error("No hay registros para exportar con los filtros actuales");
         return;
       }
       downloadTrazabilidadPacientesListExcel(rows, fechaInicio, fechaFin);
       toast.success(`Exportados ${rows.length.toLocaleString("es-CO")} registros`);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "No se pudo exportar a Excel");
     } finally {
       setExporting(false);
     }
-  }, [token, filtrosApi, fechaInicio, fechaFin]);
+  }, [registrosFiltrados, fechaInicio, fechaFin]);
+
+  const cerrarModalDetalle = useCallback(() => {
+    detalleAbortRef.current?.abort();
+    detalleAbortRef.current = null;
+    setModalTurnoId(null);
+    setModalFichas([]);
+    setModalLoadingDetalle(false);
+  }, []);
 
   return (
     <div className="space-y-6">
@@ -228,15 +250,21 @@ export function TrazabilidadPacientesView() {
               <input
                 type="text"
                 autoComplete="off"
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setPage(1);
+                }}
                 placeholder="Buscar por ficha (ej. S1), paciente o cédula..."
                 className="h-10 w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-9 text-sm shadow-sm focus:border-rose-300 focus:outline-none focus:ring-2 focus:ring-rose-100"
               />
-              {searchInput.length > 0 && (
+              {searchQuery.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => setSearchInput("")}
+                  onClick={() => {
+                    setSearchQuery("");
+                    setPage(1);
+                  }}
                   className="search-clear-btn"
                   aria-label="Limpiar búsqueda"
                 >
@@ -287,7 +315,7 @@ export function TrazabilidadPacientesView() {
           <button
             type="button"
             disabled={exporting || loading}
-            onClick={() => void exportarExcel()}
+            onClick={exportarExcel}
             className="inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
           >
             <FileSpreadsheet className="h-4 w-4" aria-hidden />
@@ -311,7 +339,7 @@ export function TrazabilidadPacientesView() {
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
-            {loading && pacientes.length === 0 ? (
+            {loading && allPacientes.length === 0 ? (
               <tr>
                 <td colSpan={8} className="p-0">
                   <AdminLoader variant="compact" mensaje="Cargando trazabilidad de pacientes..." subtitulo="" />
@@ -332,7 +360,7 @@ export function TrazabilidadPacientesView() {
                     <td className="px-3 py-3">
                       <button
                         type="button"
-                        onClick={() => void abrirDetalle(p)}
+                        onClick={() => abrirDetalle(p)}
                         className={
                           p.paciente_nombre?.trim()
                             ? "group flex cursor-pointer items-center gap-1.5 text-left font-semibold text-slate-800 hover:text-rose-600 hover:underline"
@@ -385,14 +413,14 @@ export function TrazabilidadPacientesView() {
         <nav className="flex flex-wrap items-center justify-end gap-1" aria-label="Paginación">
           <PaginationBtn
             label="Primera página"
-            disabled={page <= 1 || loading}
+            disabled={safePage <= 1 || loading}
             onClick={() => setPage(1)}
           >
             «
           </PaginationBtn>
           <PaginationBtn
             label="Página anterior"
-            disabled={page <= 1 || loading}
+            disabled={safePage <= 1 || loading}
             onClick={() => setPage((p) => Math.max(1, p - 1))}
           >
             Anterior
@@ -409,11 +437,11 @@ export function TrazabilidadPacientesView() {
                 disabled={loading}
                 onClick={() => setPage(p)}
                 className={`min-w-[2.25rem] rounded-lg px-2 py-1.5 text-sm font-semibold tabular-nums transition-colors ${
-                  p === page
+                  p === safePage
                     ? "bg-rose-600 text-white shadow-sm"
                     : "border border-slate-200 text-slate-700 hover:bg-slate-50"
                 }`}
-                aria-current={p === page ? "page" : undefined}
+                aria-current={p === safePage ? "page" : undefined}
               >
                 {p}
               </button>
@@ -421,14 +449,14 @@ export function TrazabilidadPacientesView() {
           )}
           <PaginationBtn
             label="Página siguiente"
-            disabled={page >= totalPages || loading}
+            disabled={safePage >= totalPages || loading}
             onClick={() => setPage((p) => p + 1)}
           >
             Siguiente
           </PaginationBtn>
           <PaginationBtn
             label="Última página"
-            disabled={page >= totalPages || loading}
+            disabled={safePage >= totalPages || loading}
             onClick={() => setPage(totalPages)}
           >
             »
@@ -440,10 +468,8 @@ export function TrazabilidadPacientesView() {
         open={modalTurnoId != null}
         initialTurnoId={modalTurnoId}
         fichasPaciente={modalFichas}
-        onClose={() => {
-          setModalTurnoId(null);
-          setModalFichas([]);
-        }}
+        loadingDetalle={modalLoadingDetalle}
+        onClose={cerrarModalDetalle}
       />
     </div>
   );

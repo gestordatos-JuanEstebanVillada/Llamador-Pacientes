@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Search, X } from "lucide-react";
 import { useOutletContext } from "react-router-dom";
 import toast from "react-hot-toast";
@@ -21,32 +21,39 @@ function KpiCard({ label, value }: { label: string; value: string }) {
 const MEDICOS_PER_PAGE = 10;
 
 export function TrazabilidadResumenView() {
-  const { token, fechaInicio, fechaFin, sedeId, refreshNonce } = useOutletContext<Ctx>();
+  const { token, fechaInicio, fechaFin, sedeId, refreshNonce, refreshForce } = useOutletContext<Ctx>();
   const [resumen, setResumen] = useState<DigiturnoTrazabilidadResumen | null>(null);
   const [loading, setLoading] = useState(false);
   const [tabResumen, setTabResumen] = useState<"dia" | "medico">("dia");
   const [medicoBusqueda, setMedicoBusqueda] = useState("");
   const [medicoPage, setMedicoPage] = useState(1);
 
-  const cargar = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await api.digiturno.trazabilidadResumen(token, {
-        fechaInicio,
-        fechaFin,
-        sedeId: sedeId === "" ? undefined : sedeId,
-      });
-      setResumen(res);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Error al cargar resumen");
-    } finally {
-      setLoading(false);
-    }
-  }, [token, fechaInicio, fechaFin, sedeId]);
-
   useEffect(() => {
-    void cargar();
-  }, [cargar, refreshNonce]);
+    const ac = new AbortController();
+    setLoading(true);
+    void (async () => {
+      try {
+        const res = await api.digiturno.trazabilidadResumen(
+          token,
+          {
+            fechaInicio,
+            fechaFin,
+            sedeId: sedeId === "" ? undefined : sedeId,
+            refresh: refreshForce,
+          },
+          { signal: ac.signal },
+        );
+        if (ac.signal.aborted) return;
+        setResumen(res);
+      } catch (e) {
+        if (ac.signal.aborted) return;
+        toast.error(e instanceof Error ? e.message : "Error al cargar resumen");
+      } finally {
+        if (!ac.signal.aborted) setLoading(false);
+      }
+    })();
+    return () => ac.abort();
+  }, [token, fechaInicio, fechaFin, sedeId, refreshNonce, refreshForce]);
 
   const kpis = resumen?.kpis;
   const medicosFiltrados = useMemo(() => {

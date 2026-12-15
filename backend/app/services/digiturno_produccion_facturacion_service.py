@@ -27,7 +27,20 @@ from app.utils.timezone import (
 )
 
 _FICHA_RE = re.compile(r"(?:ficha|turno)\s+([A-Za-z0-9]+)", re.I)
-_HOUR_SLOTS = [f"{h:02d}:00" for h in range(24)]
+_MESES_CORTO = (
+    "Ene",
+    "Feb",
+    "Mar",
+    "Abr",
+    "May",
+    "Jun",
+    "Jul",
+    "Ago",
+    "Sep",
+    "Oct",
+    "Nov",
+    "Dic",
+)
 
 
 def _parse_fechas(fecha_inicio: date | None, fecha_fin: date | None) -> tuple[date, date]:
@@ -55,6 +68,57 @@ def _hora_slot(dt: datetime | None) -> str | None:
     if n is None:
         return None
     return f"{n.hour:02d}:00"
+
+
+def _fecha_bogota_parts(dt: datetime | None) -> tuple[str | None, str | None]:
+    n = ensure_bogota_naive(dt)
+    if n is None:
+        return None, None
+    d = n.date()
+    iso = d.strftime("%Y-%m-%d")
+    texto = f"{d.day} {_MESES_CORTO[d.month - 1]} {d.year}"
+    return iso, texto
+
+
+def _turno_fecha_ref(turno: dict[str, Any]) -> datetime | None:
+    return (
+        ensure_bogota_naive(turno.get("fecha_llamado_fact"))
+        or ensure_bogota_naive(turno.get("fecha_recepcion"))
+        or ensure_bogota_naive(turno.get("fecha_fin_fact"))
+    )
+
+
+def _hora_etiqueta_12h(hour: int) -> str:
+    if hour == 0:
+        return "12 a. m."
+    if hour < 12:
+        return f"{hour} a. m."
+    if hour == 12:
+        return "12 p. m."
+    return f"{hour - 12} p. m."
+
+
+def _build_distribucion_horaria(
+    llamados_horas: dict[str, int],
+    fact_horas: dict[str, int],
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for h in range(24):
+        slot = f"{h:02d}:00"
+        llamados = int(llamados_horas.get(slot, 0))
+        facturados = int(fact_horas.get(slot, 0))
+        in_operativo = 6 <= h <= 22
+        if not in_operativo and llamados == 0 and facturados == 0:
+            continue
+        out.append(
+            {
+                "hora": slot,
+                "etiqueta": _hora_etiqueta_12h(h),
+                "llamados": llamados,
+                "facturados": facturados,
+            }
+        )
+    return out
 
 
 def _extract_ficha(detalles: str | None) -> str | None:
@@ -356,17 +420,20 @@ def produccion_facturacion(
         turnos_detalle: list[dict[str, Any]] = []
         sedes_set: set[str] = set()
         vent_set: set[str] = set()
-        ubic_agg: dict[tuple[int, int, int | None], dict[str, Any]] = {}
+        ubic_agg: dict[tuple[str, int, int, int | None], dict[str, Any]] = {}
 
-        def _touch_ubicacion(turno: dict[str, Any]) -> dict[str, Any]:
+        def _touch_ubicacion(turno: dict[str, Any], fecha_iso: str) -> dict[str, Any]:
             sid = int(turno["sede_id"]) if turno.get("sede_id") is not None else 0
             salid = int(turno["sala_id"]) if turno.get("sala_id") is not None else 0
             vid_raw = turno.get("ventanilla_id")
             vid = int(vid_raw) if vid_raw is not None else None
-            key = (sid, salid, vid)
+            key = (fecha_iso, sid, salid, vid)
             if key not in ubic_agg:
                 vnum = str(turno.get("ventanilla_numero") or "").strip() or None
+                _, fecha_txt = _fecha_bogota_parts(_turno_fecha_ref(turno))
                 ubic_agg[key] = {
+                    "fecha_iso": fecha_iso,
+                    "fecha": fecha_txt or fecha_iso,
                     "sede_id": sid or None,
                     "sede_nombre": str(turno.get("sede_nombre") or ""),
                     "sala_id": salid or None,
@@ -379,6 +446,8 @@ def produccion_facturacion(
                     "no_presentados": 0,
                     "tiempo_productivo_seg": 0,
                     "_ultimo_llamado": None,
+                    "_inicio_estancia": None,
+                    "_fin_estancia": None,
                 }
             return ubic_agg[key]
 
@@ -388,19 +457,34 @@ def produccion_facturacion(
             if vlab:
                 vent_set.add(vlab)
 
-            ub = _touch_ubicacion(t)
-            if _es_llamado_turno(t):
-                ub["llamados"] += 1
-            if _es_facturado(t):
-                ub["facturados"] += 1
-            if str(t.get("estado") or "").upper() == "NO_PRESENTADO":
-                ub["no_presentados"] += 1
-
             llamado_dt = ensure_bogota_naive(t.get("fecha_llamado_fact"))
+            fecha_ref = _turno_fecha_ref(t)
+            fecha_iso_row, _ = _fecha_bogota_parts(fecha_ref)
+            ub: dict[str, Any] | None = None
+            if fecha_iso_row:
+                ub = _touch_ubicacion(t, fecha_iso_row)
+                recep_dt = ensure_bogota_naive(t.get("fecha_recepcion"))
+                fin_fact_dt = ensure_bogota_naive(t.get("fecha_fin_fact"))
+                for act_dt in (recep_dt, llamado_dt, fin_fact_dt):
+                    if act_dt is None:
+                        continue
+                    inicio_ub = ub.get("_inicio_estancia")
+                    if inicio_ub is None or act_dt < inicio_ub:
+                        ub["_inicio_estancia"] = act_dt
+                    fin_ub = ub.get("_fin_estancia")
+                    if fin_ub is None or act_dt > fin_ub:
+                        ub["_fin_estancia"] = act_dt
+                if _es_llamado_turno(t):
+                    ub["llamados"] += 1
+                if _es_facturado(t):
+                    ub["facturados"] += 1
+                if str(t.get("estado") or "").upper() == "NO_PRESENTADO":
+                    ub["no_presentados"] += 1
             if llamado_dt is not None:
-                ult_ub = ub.get("_ultimo_llamado")
-                if ult_ub is None or llamado_dt > ult_ub:
-                    ub["_ultimo_llamado"] = llamado_dt
+                if ub is not None:
+                    ult_ub = ub.get("_ultimo_llamado")
+                    if ult_ub is None or llamado_dt > ult_ub:
+                        ub["_ultimo_llamado"] = llamado_dt
                 if primer is None or llamado_dt < primer:
                     primer = llamado_dt
                 if ultimo is None or llamado_dt > ultimo:
@@ -420,7 +504,8 @@ def produccion_facturacion(
             if a_sec is not None:
                 atencion_secs.append(a_sec)
                 productivo_seg += a_sec
-                ub["tiempo_productivo_seg"] += a_sec
+                if ub is not None:
+                    ub["tiempo_productivo_seg"] += a_sec
 
             e_sec = sec_between_nonneg(t.get("fecha_llamado_fact"), t.get("fecha_recepcion"))
             if e_sec is not None:
@@ -460,10 +545,15 @@ def produccion_facturacion(
             horas_activas = 1.0
         ritmo = round(facturados / horas_activas, 2) if horas_activas > 0 else 0.0
 
-        distribucion = [
-            {"hora": h, "llamados": llamados_horas.get(h, 0), "facturados": fact_horas.get(h, 0)}
-            for h in _HOUR_SLOTS
-        ]
+        distribucion = _build_distribucion_horaria(llamados_horas, fact_horas)
+
+        def _turno_detalle_sort_key(td: dict[str, Any]) -> tuple[float, int]:
+            hl = td.get("hora_llamado")
+            if hl is None:
+                return (0.0, int(td["turno_id"]))
+            return (ensure_bogota_naive(hl).timestamp(), int(td["turno_id"]))
+
+        turnos_detalle.sort(key=_turno_detalle_sort_key, reverse=True)
 
         user_descon = descon_by_user.get(uid, [])
         cantidad_descon = len(user_descon)
@@ -471,34 +561,52 @@ def produccion_facturacion(
         tiempo_efectivo: int | None = None
         if duracion_jornada is not None:
             tiempo_efectivo = max(0, int(duracion_jornada) - tiempo_descon_seg)
-        descon_detalle = [
-            {
-                "id": int(d["id"]),
-                "motivo": d.get("motivo"),
-                "ventanilla": str(d.get("ventanilla") or ""),
-                "sede": str(d.get("sede") or ""),
-                "hora_inicio": ensure_bogota_naive(d.get("hora_inicio")),
-                "hora_fin": ensure_bogota_naive(d.get("hora_fin")),
-                "duracion_seg": _desconexion_duracion_seg(d) if not d.get("en_curso") else _desconexion_duracion_seg(d),
-                "duracion_texto": format_duration_min_sec(_desconexion_duracion_seg(d)),
-                "en_curso": bool(d.get("en_curso")),
-            }
-            for d in user_descon
-        ]
+        descon_detalle: list[dict[str, Any]] = []
+        for d in user_descon:
+            hi = ensure_bogota_naive(d.get("hora_inicio"))
+            fecha_iso_d, fecha_txt_d = _fecha_bogota_parts(hi)
+            descon_detalle.append(
+                {
+                    "id": int(d["id"]),
+                    "motivo": d.get("motivo"),
+                    "ventanilla": str(d.get("ventanilla") or ""),
+                    "sede": str(d.get("sede") or ""),
+                    "fecha_iso": fecha_iso_d,
+                    "fecha": fecha_txt_d,
+                    "hora_inicio": hi,
+                    "hora_fin": ensure_bogota_naive(d.get("hora_fin")),
+                    "duracion_seg": _desconexion_duracion_seg(d),
+                    "duracion_texto": format_duration_min_sec(_desconexion_duracion_seg(d)),
+                    "en_curso": bool(d.get("en_curso")),
+                }
+            )
+        descon_detalle.sort(
+            key=lambda x: (
+                ensure_bogota_naive(x.get("hora_inicio")) or datetime.min
+            ).timestamp(),
+            reverse=True,
+        )
 
         ubicaciones_sorted = sorted(
             ubic_agg.values(),
             key=lambda u: (
-                -(int(u["llamados"]) + int(u["facturados"]) + int(u["no_presentados"])),
+                str(u.get("fecha_iso") or ""),
                 -(u["_ultimo_llamado"].timestamp() if u.get("_ultimo_llamado") else 0),
             ),
+            reverse=True,
         )
         ubicaciones: list[dict[str, Any]] = []
         for u in ubicaciones_sorted:
             if not (u["llamados"] or u["facturados"] or u["no_presentados"]):
                 continue
+            inicio_e = u.get("_inicio_estancia")
+            fin_e = u.get("_fin_estancia")
             ubicaciones.append(
                 {
+                    "fecha_iso": u.get("fecha_iso"),
+                    "fecha": u.get("fecha"),
+                    "hora_inicio_estancia": format_hms_bogota_naive(inicio_e),
+                    "hora_fin_estancia": format_hms_bogota_naive(fin_e),
                     "sede_id": u.get("sede_id"),
                     "sede_nombre": str(u.get("sede_nombre") or ""),
                     "sala_id": u.get("sala_id"),

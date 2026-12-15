@@ -2,13 +2,23 @@
 
 from __future__ import annotations
 
+import logging
+from collections import defaultdict
 from datetime import date
 from math import ceil
 from typing import Any
 
+logger = logging.getLogger(__name__)
+
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.services.digiturno_paciente_nombre_resolver import (
+    normalizar_texto_busqueda,
+    persistir_nombres_en_turnos,
+    resolver_nombres_pacientes_oracle,
+    sincronizar_nombres_faltantes_en_rango,
+)
 from app.services.siide_service import fetch_idemed_by_usernames
 
 
@@ -23,30 +33,7 @@ def _sec_between(end: str, start: str) -> str:
 
 
 _BASE_CTE = f"""
-WITH fb AS (
-    SELECT turno_id, fecha_llamada, medico_id FROM (
-        SELECT
-            t2.ID AS turno_id,
-            ll2.FECHA_LLAMADA AS fecha_llamada,
-            ll2.MEDICO_ID AS medico_id,
-            ROW_NUMBER() OVER (PARTITION BY t2.ID ORDER BY ll2.FECHA_LLAMADA ASC) AS rn
-        FROM DIGITURNO_TURNOS t2
-        INNER JOIN LLAMADOR_LLAMADAS ll2
-            ON TRUNC(ll2.FECHA_LLAMADA) = t2.FECHA_OPERACION
-            AND ll2.FECHA_LLAMADA >= t2.FECHA_RECEPCION
-        WHERE t2.LLAMADA_MEDICA_ID IS NULL
-          AND (
-            UPPER(TRIM(ll2.PACIENTE_NOMBRE)) = UPPER(TRIM(NVL(t2.PACIENTE_NOMBRE, '')))
-            OR EXISTS (
-                SELECT 1 FROM CNCIT c
-                WHERE REPLACE(TRIM(c.CITCAR), ' ', '') = REPLACE(TRIM(t2.PACIENTE_CEDULA), ' ', '')
-                  AND TRUNC(TO_DATE(TRIM(c.CITFCI), 'DD/MM/RR')) = t2.FECHA_OPERACION
-            )
-          )
-    )
-    WHERE rn = 1
-),
-trace AS (
+WITH trace AS (
     SELECT
         t.ID AS turno_id,
         t.CODIGO_FICHA AS ficha,
@@ -57,11 +44,15 @@ trace AS (
         t.FECHA_OPERACION AS fecha_operacion,
         t.FECHA_RECEPCION AS hora_recepcion,
         t.FECHA_LLAMADO_FACT AS hora_facturacion,
-        COALESCE(t.FECHA_FIN_FACT, t.FECHA_LLAMADO_FACT) AS fin_fact_eff,
-        COALESCE(t.FECHA_LLAMADO_MEDICO, ll.FECHA_LLAMADA, fb.FECHA_LLAMADA) AS hora_llamado_medico,
         t.FECHA_INICIO_FACT AS hora_inicio_facturacion,
         t.FECHA_FIN_FACT AS hora_fin_facturacion,
+        t.FECHA_FINALIZACION AS hora_fin_atencion_turno,
         COALESCE(ll.FECHA_FINALIZACION, t.FECHA_FINALIZACION) AS hora_fin_atencion,
+        t.FECHA_LLAMADO_MEDICO AS ts_llamado_turno_bogota,
+        t.LLAMADA_MEDICA_ID AS llamada_medica_id,
+        ll.FECHA_LLAMADA AS ts_llamado_llamada_utc,
+        ll.FECHA_FINALIZACION AS ts_fin_llamada_utc,
+        CAST(NULL AS TIMESTAMP) AS hora_llamado_medico,
         sal.NOMBRE AS sala_nombre,
         let.LETRA AS letra,
         let.NOMBRE_EPS AS eps_nombre,
@@ -70,54 +61,14 @@ trace AS (
         ur.USERNAME AS recepcionista_usuario,
         uf.USERNAME AS facturador_usuario,
         con.NUMERO AS consultorio_numero,
-        COALESCE(t.MEDICO_ID, ll.MEDICO_ID, fb.MEDICO_ID) AS medico_id,
+        COALESCE(t.MEDICO_ID, ll.MEDICO_ID) AS medico_id,
         m.NOMBRE AS medico_nombre,
-        CASE
-            WHEN COALESCE(t.FECHA_LLAMADO_MEDICO, ll.FECHA_LLAMADA, fb.FECHA_LLAMADA) IS NOT NULL
-            THEN 'ATENDIDO_MEDICO'
-            ELSE 'PENDIENTE_MEDICO'
-        END AS estado_trazabilidad,
-        CASE WHEN t.FECHA_LLAMADO_FACT IS NOT NULL AND t.FECHA_RECEPCION IS NOT NULL
-            THEN CAST({_sec_between("t.FECHA_LLAMADO_FACT", "t.FECHA_RECEPCION")} AS NUMBER) END
-            AS demora_recepcion_facturacion_seg,
-        CASE WHEN COALESCE(t.FECHA_LLAMADO_MEDICO, ll.FECHA_LLAMADA, fb.FECHA_LLAMADA) IS NOT NULL
-            AND COALESCE(t.FECHA_FIN_FACT, t.FECHA_LLAMADO_FACT) IS NOT NULL
-            THEN CAST({_sec_between(
-    "COALESCE(t.FECHA_LLAMADO_MEDICO, ll.FECHA_LLAMADA, fb.FECHA_LLAMADA)",
-    "COALESCE(t.FECHA_FIN_FACT, t.FECHA_LLAMADO_FACT)",
-)} AS NUMBER) END AS demora_facturacion_medico_seg,
-        CASE WHEN COALESCE(t.FECHA_LLAMADO_MEDICO, ll.FECHA_LLAMADA, fb.FECHA_LLAMADA) IS NOT NULL
-            AND t.FECHA_RECEPCION IS NOT NULL
-            THEN CAST({_sec_between(
-    "COALESCE(t.FECHA_LLAMADO_MEDICO, ll.FECHA_LLAMADA, fb.FECHA_LLAMADA)",
-    "t.FECHA_RECEPCION",
-)} AS NUMBER) END AS tiempo_total_seg,
-        CASE WHEN COALESCE(t.FECHA_FIN_FACT, t.FECHA_LLAMADO_FACT) IS NOT NULL
-            AND t.FECHA_LLAMADO_FACT IS NOT NULL
-            THEN CAST({_sec_between(
-    "COALESCE(t.FECHA_FIN_FACT, t.FECHA_LLAMADO_FACT)",
-    "t.FECHA_LLAMADO_FACT",
-)} AS NUMBER)
-            WHEN COALESCE(t.FECHA_FIN_FACT, t.FECHA_LLAMADO_FACT) IS NOT NULL
-            AND t.FECHA_RECEPCION IS NOT NULL
-            THEN CAST({_sec_between(
-    "COALESCE(t.FECHA_FIN_FACT, t.FECHA_LLAMADO_FACT)",
-    "t.FECHA_RECEPCION",
-)} AS NUMBER) END AS tiempo_atencion_facturacion_seg,
-        CASE WHEN t.FECHA_RECEPCION IS NOT NULL
-            AND COALESCE(
-                t.FECHA_FINALIZACION,
-                ll.FECHA_FINALIZACION,
-                COALESCE(t.FECHA_LLAMADO_MEDICO, ll.FECHA_LLAMADA, fb.FECHA_LLAMADA),
-                COALESCE(t.FECHA_FIN_FACT, t.FECHA_LLAMADO_FACT),
-                t.FECHA_LLAMADO_FACT
-            ) IS NOT NULL
-            THEN CAST({_sec_between(
-    "COALESCE(t.FECHA_FINALIZACION, ll.FECHA_FINALIZACION, "
-    "COALESCE(t.FECHA_LLAMADO_MEDICO, ll.FECHA_LLAMADA, fb.FECHA_LLAMADA), "
-    "COALESCE(t.FECHA_FIN_FACT, t.FECHA_LLAMADO_FACT), t.FECHA_LLAMADO_FACT)",
-    "t.FECHA_RECEPCION",
-)} AS NUMBER) END AS tiempo_total_ciclo_seg
+        'PENDIENTE_MEDICO' AS estado_trazabilidad,
+        CAST(NULL AS NUMBER) AS demora_recepcion_facturacion_seg,
+        CAST(NULL AS NUMBER) AS demora_facturacion_medico_seg,
+        CAST(NULL AS NUMBER) AS tiempo_total_seg,
+        CAST(NULL AS NUMBER) AS tiempo_atencion_facturacion_seg,
+        CAST(NULL AS NUMBER) AS tiempo_total_ciclo_seg
     FROM DIGITURNO_TURNOS t
     INNER JOIN LLAMADOR_SEDES s ON s.ID = t.SEDE_ID
     INNER JOIN LLAMADOR_SALAS sal ON sal.ID = t.SALA_ID
@@ -128,9 +79,8 @@ trace AS (
     LEFT JOIN LLAMADOR_USUARIOS uf ON uf.ID = t.FACTURADOR_ID
     LEFT JOIN LLAMADOR_LLAMADAS ll ON ll.ID = t.LLAMADA_MEDICA_ID
     LEFT JOIN LLAMADOR_CONSULTORIOS con ON con.ID = ll.CONSULTORIO_ID
-    LEFT JOIN fb ON fb.turno_id = t.ID
     LEFT JOIN LLAMADOR_MEDICOS m
-        ON m.ID = COALESCE(t.MEDICO_ID, ll.MEDICO_ID, fb.MEDICO_ID)
+        ON m.ID = COALESCE(t.MEDICO_ID, ll.MEDICO_ID)
     WHERE t.FECHA_OPERACION BETWEEN TO_DATE(:ini, 'YYYY-MM-DD') AND TO_DATE(:fin, 'YYYY-MM-DD')
       AND (:sede_id IS NULL OR t.SEDE_ID = :sede_id)
 )
@@ -224,65 +174,73 @@ def _paciente_row_from_db(r: Any, idemed_map: dict[str, str]) -> dict[str, Any]:
     }
 
 
-def trazabilidad_resumen(
+def _avg_optional(nums: list[Any]) -> float | None:
+    vals = [float(n) for n in nums if n is not None]
+    return float(sum(vals) / len(vals)) if vals else None
+
+
+def _resumen_desde_filas(
     db: Session,
+    rows: list[dict[str, Any]],
+    *,
     fecha_inicio: date,
     fecha_fin: date,
-    sede_id: int | None,
 ) -> dict[str, Any]:
-    params = _params(fecha_inicio, fecha_fin, sede_id)
-    kpi_sql = f"""
-    {_BASE_CTE}
-    SELECT
-        COUNT(*) AS total_fichas,
-        SUM(CASE WHEN estado_trazabilidad = 'ATENDIDO_MEDICO' THEN 1 ELSE 0 END) AS total_medico,
-        AVG(demora_recepcion_facturacion_seg) AS prom_rf,
-        AVG(CASE WHEN estado_trazabilidad = 'ATENDIDO_MEDICO' THEN demora_facturacion_medico_seg END) AS prom_fm,
-        AVG(CASE WHEN estado_trazabilidad = 'ATENDIDO_MEDICO' THEN tiempo_total_seg END) AS prom_total
-    FROM trace
-    """
-    kpi = db.execute(text(kpi_sql), params).mappings().first() or {}
+    total_fichas = len(rows)
+    atendidos = [r for r in rows if r.get("estado_trazabilidad") == "ATENDIDO_MEDICO"]
+    total_medico = len(atendidos)
 
-    por_dia_sql = f"""
-    {_BASE_CTE}
-    SELECT
-        fecha_operacion AS fecha,
-        COUNT(*) AS pacientes,
-        AVG(demora_recepcion_facturacion_seg) AS prom_rf,
-        AVG(CASE WHEN estado_trazabilidad = 'ATENDIDO_MEDICO' THEN demora_facturacion_medico_seg END) AS prom_fm,
-        AVG(CASE WHEN estado_trazabilidad = 'ATENDIDO_MEDICO' THEN tiempo_total_seg END) AS prom_total
-    FROM trace
-    GROUP BY fecha_operacion
-    ORDER BY fecha_operacion
-    """
-    por_dia = [
-        {
-            "fecha": r["fecha"],
-            "pacientes": int(r["pacientes"] or 0),
-            "promedio_recepcion_facturacion_seg": _f(r.get("prom_rf")),
-            "promedio_facturacion_medico_seg": _f(r.get("prom_fm")),
-            "promedio_total_seg": _f(r.get("prom_total")),
-        }
-        for r in db.execute(text(por_dia_sql), params).mappings().all()
-    ]
+    por_dia_acc: dict[Any, list[dict[str, Any]]] = defaultdict(list)
+    for r in rows:
+        por_dia_acc[r.get("fecha_operacion")].append(r)
 
-    por_medico_sql = f"""
-    {_BASE_CTE}
-    SELECT
-        medico_id,
-        NVL(medico_nombre, 'Sin médico') AS medico_nombre,
-        MAX(sede_nombre) AS sede_nombre,
-        COUNT(*) AS pacientes_llamados,
-        AVG(demora_facturacion_medico_seg) AS prom_espera,
-        MIN(demora_facturacion_medico_seg) AS min_espera,
-        MAX(demora_facturacion_medico_seg) AS max_espera
-    FROM trace
-    WHERE estado_trazabilidad = 'ATENDIDO_MEDICO'
-      AND medico_id IS NOT NULL
-    GROUP BY medico_id, NVL(medico_nombre, 'Sin médico')
-    ORDER BY prom_espera DESC NULLS LAST, pacientes_llamados DESC
-    """
-    med_rows = db.execute(text(por_medico_sql), params).mappings().all()
+    por_dia = []
+    for fecha in sorted(por_dia_acc.keys(), key=lambda x: str(x or "")):
+        grp = por_dia_acc[fecha]
+        grp_at = [r for r in grp if r.get("estado_trazabilidad") == "ATENDIDO_MEDICO"]
+        por_dia.append(
+            {
+                "fecha": fecha,
+                "pacientes": len(grp),
+                "promedio_recepcion_facturacion_seg": _avg_optional(
+                    [r.get("demora_recepcion_facturacion_seg") for r in grp]
+                ),
+                "promedio_facturacion_medico_seg": _avg_optional(
+                    [r.get("demora_facturacion_medico_seg") for r in grp_at]
+                ),
+                "promedio_total_seg": _avg_optional([r.get("tiempo_total_seg") for r in grp_at]),
+            }
+        )
+
+    med_groups: dict[tuple[int | None, str], list[dict[str, Any]]] = defaultdict(list)
+    for r in atendidos:
+        if r.get("medico_id") is None:
+            continue
+        mid = int(r["medico_id"])
+        nom = str(r.get("medico_nombre") or "Sin médico")
+        med_groups[(mid, nom)].append(r)
+
+    med_rows = []
+    for (mid, nom), grp in med_groups.items():
+        esperas = [r.get("demora_facturacion_medico_seg") for r in grp]
+        ev = [float(e) for e in esperas if e is not None]
+        med_rows.append(
+            {
+                "medico_id": mid,
+                "medico_nombre": nom,
+                "sede_nombre": grp[0].get("sede_nombre"),
+                "pacientes_llamados": len(grp),
+                "prom_espera": _avg_optional(esperas),
+                "min_espera": min(ev) if ev else None,
+                "max_espera": max(ev) if ev else None,
+            }
+        )
+    med_rows.sort(
+        key=lambda x: (
+            -(x["prom_espera"] if x["prom_espera"] is not None else -1),
+            -int(x["pacientes_llamados"]),
+        )
+    )
     medico_ids = [int(r["medico_id"]) for r in med_rows if r.get("medico_id")]
     username_by_medico: dict[int, str] = {}
     if medico_ids:
@@ -299,7 +257,11 @@ def trazabilidad_resumen(
 
     idemed_map: dict[str, str] = {}
     if username_by_medico:
-        idemed_map = fetch_idemed_by_usernames(db, list(username_by_medico.values()))
+        try:
+            idemed_map = fetch_idemed_by_usernames(db, list(username_by_medico.values()))
+        except Exception:
+            logger.warning("fetch_idemed resumen", exc_info=True)
+            idemed_map = {}
 
     por_medico = []
     for r in med_rows:
@@ -323,15 +285,205 @@ def trazabilidad_resumen(
         "fecha_inicio": fecha_inicio,
         "fecha_fin": fecha_fin,
         "kpis": {
-            "total_fichas_emitidas": int(kpi.get("total_fichas") or 0),
-            "total_llamados_medico": int(kpi.get("total_medico") or 0),
-            "promedio_recepcion_facturacion_seg": _f(kpi.get("prom_rf")),
-            "promedio_facturacion_medico_seg": _f(kpi.get("prom_fm")),
-            "promedio_total_seg": _f(kpi.get("prom_total")),
+            "total_fichas_emitidas": total_fichas,
+            "total_llamados_medico": total_medico,
+            "promedio_recepcion_facturacion_seg": _avg_optional(
+                [r.get("demora_recepcion_facturacion_seg") for r in rows]
+            ),
+            "promedio_facturacion_medico_seg": _avg_optional(
+                [r.get("demora_facturacion_medico_seg") for r in atendidos]
+            ),
+            "promedio_total_seg": _avg_optional([r.get("tiempo_total_seg") for r in atendidos]),
         },
         "por_dia": por_dia,
         "por_medico": por_medico,
     }
+
+
+def trazabilidad_resumen(
+    db: Session,
+    fecha_inicio: date,
+    fecha_fin: date,
+    sede_id: int | None,
+    *,
+    force_refresh: bool = False,
+) -> dict[str, Any]:
+    from app.services.digiturno_trazabilidad_cache import obtener_trazabilidad_base
+
+    entry = obtener_trazabilidad_base(
+        db,
+        fecha_inicio=fecha_inicio,
+        fecha_fin=fecha_fin,
+        sede_id=sede_id,
+        force_refresh=force_refresh,
+    )
+    return _resumen_desde_filas(
+        db,
+        entry.raw_rows,
+        fecha_inicio=fecha_inicio,
+        fecha_fin=fecha_fin,
+    )
+
+
+def _nombre_falta(val: Any) -> bool:
+    if val is None:
+        return True
+    s = str(val).strip()
+    return not s or s.lower() == "sin nombre registrado"
+
+
+def _enriquecer_nombres_filas(db: Session, rows: list[Any]) -> list[Any]:
+    pares: list[tuple[int, str]] = []
+    for r in rows:
+        if _nombre_falta(r.get("paciente_nombre")):
+            ced = str(r.get("cedula") or "").strip()
+            if ced:
+                pares.append((int(r["turno_id"]), ced))
+    if not pares:
+        return rows
+    nombres: dict[str, str] = {}
+    try:
+        nombres = resolver_nombres_pacientes_oracle(
+            db,
+            [c for _, c in pares],
+            omitir_fallback_individual=True,
+        )
+        if nombres:
+            persistir_nombres_en_turnos(db, turno_ids_por_cedula=pares, nombres=nombres)
+    except Exception:
+        logger.warning("enriquecer_nombres_filas oracle/persist", exc_info=True)
+        try:
+            db.rollback()
+        except Exception:
+            pass
+    out: list[Any] = []
+    for r in rows:
+        row = dict(r)
+        if _nombre_falta(row.get("paciente_nombre")):
+            ced_limpia = str(row.get("cedula") or "").replace(" ", "").strip()
+            nom = nombres.get(ced_limpia)
+            if nom:
+                row["paciente_nombre"] = nom
+        out.append(row)
+    return out
+
+
+def _estado_y_medico_sql(estado: str) -> tuple[str, str]:
+    estado_filter = ""
+    if estado == "ATENDIDO_MEDICO":
+        estado_filter = "AND estado_trazabilidad = 'ATENDIDO_MEDICO'"
+    elif estado == "PENDIENTE_MEDICO":
+        estado_filter = "AND estado_trazabilidad = 'PENDIENTE_MEDICO'"
+    medico_filter = "AND (:medico_id IS NULL OR medico_id = :medico_id)"
+    return estado_filter, medico_filter
+
+
+def _rows_to_paciente_data(db: Session, rows: list[Any]) -> list[dict[str, Any]]:
+    if not rows:
+        return []
+    try:
+        rows = _enriquecer_nombres_filas(db, list(rows))
+    except Exception:
+        logger.warning("_rows_to_paciente_data enriquecer", exc_info=True)
+        try:
+            db.rollback()
+        except Exception:
+            pass
+    usernames: set[str] = set()
+    for r in rows:
+        for key in ("recepcionista_usuario", "facturador_usuario"):
+            u = r.get(key)
+            if u and str(u).strip():
+                usernames.add(str(u).strip())
+    try:
+        idemed_map = fetch_idemed_by_usernames(db, list(usernames)) if usernames else {}
+    except Exception:
+        logger.warning("fetch_idemed_by_usernames trazabilidad", exc_info=True)
+        idemed_map = {}
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        try:
+            out.append(_paciente_row_from_db(r, idemed_map))
+        except Exception:
+            logger.warning("paciente_row_from_db", exc_info=True)
+    return out
+
+
+def _filtrar_pacientes_en_memoria(
+    data: list[dict[str, Any]],
+    *,
+    medico_id: int | None,
+    estado: str,
+    search: str | None,
+) -> list[dict[str, Any]]:
+    out = data
+    if medico_id is not None:
+        out = [p for p in out if p.get("medico_id") == medico_id]
+    if estado == "ATENDIDO_MEDICO":
+        out = [p for p in out if p.get("estado_trazabilidad") == "ATENDIDO_MEDICO"]
+    elif estado == "PENDIENTE_MEDICO":
+        out = [p for p in out if p.get("estado_trazabilidad") == "PENDIENTE_MEDICO"]
+
+    term = (search or "").strip()
+    if not term:
+        return out
+
+    term_u = term.upper()
+    term_norm = normalizar_texto_busqueda(term)
+    compact = term_u.replace(" ", "")
+    filtered: list[dict[str, Any]] = []
+    for p in out:
+        ficha = str(p.get("ficha") or "")
+        nombre = str(p.get("paciente_nombre") or "")
+        cedula = str(p.get("cedula") or "")
+        if (
+            term_u in ficha.upper()
+            or compact in ficha.upper().replace(" ", "")
+            or term_u in nombre.upper()
+            or term_norm in normalizar_texto_busqueda(nombre)
+            or term_u in cedula.upper()
+            or compact in cedula.replace(" ", "")
+        ):
+            filtered.append(p)
+    return filtered
+
+
+def trazabilidad_pacientes_por_cedula(
+    db: Session,
+    *,
+    fecha_inicio: date,
+    fecha_fin: date,
+    sede_id: int | None,
+    medico_id: int | None,
+    estado: str,
+    cedula: str,
+    force_refresh: bool = False,
+) -> list[dict[str, Any]]:
+    ced_norm = str(cedula or "").replace(" ", "").strip()
+    if not ced_norm:
+        return []
+
+    from app.services.digiturno_trazabilidad_cache import obtener_trazabilidad_base
+
+    entry = obtener_trazabilidad_base(
+        db,
+        fecha_inicio=fecha_inicio,
+        fecha_fin=fecha_fin,
+        sede_id=sede_id,
+        force_refresh=force_refresh,
+    )
+    same = [
+        p
+        for p in entry.pacientes
+        if str(p.get("cedula") or "").replace(" ", "").strip() == ced_norm
+    ]
+    filtered = _filtrar_pacientes_en_memoria(
+        same,
+        medico_id=medico_id,
+        estado=estado,
+        search=None,
+    )
+    return filtered[:80]
 
 
 def trazabilidad_pacientes(
@@ -345,75 +497,58 @@ def trazabilidad_pacientes(
     search: str | None,
     page: int,
     page_size: int,
+    sincronizar_nombres: bool = False,
+    force_refresh: bool = False,
+    lista_completa: bool = False,
 ) -> dict[str, Any]:
-    params = _params(fecha_inicio, fecha_fin, sede_id)
-    params["medico_id"] = medico_id
-    params["search"] = f"%{(search or '').strip().upper()}%" if search and search.strip() else None
+    if sincronizar_nombres or force_refresh:
+        sincronizar_nombres_faltantes_en_rango(
+            db,
+            fecha_inicio=fecha_inicio,
+            fecha_fin=fecha_fin,
+            sede_id=sede_id,
+        )
 
-    estado_filter = ""
-    if estado == "ATENDIDO_MEDICO":
-        estado_filter = "AND estado_trazabilidad = 'ATENDIDO_MEDICO'"
-    elif estado == "PENDIENTE_MEDICO":
-        estado_filter = "AND estado_trazabilidad = 'PENDIENTE_MEDICO'"
-
-    medico_filter = "AND (:medico_id IS NULL OR medico_id = :medico_id)"
-    search_filter = """
-    AND (
-        :search IS NULL
-        OR UPPER(ficha) LIKE :search
-        OR UPPER(NVL(paciente_nombre, '')) LIKE :search
-        OR UPPER(cedula) LIKE :search
+    from app.services.digiturno_trazabilidad_cache import (
+        invalidate_trazabilidad_cache,
+        obtener_trazabilidad_base,
     )
-    """
 
-    count_sql = f"""
-    {_BASE_CTE}
-    SELECT COUNT(*) AS total FROM trace
-    WHERE 1=1
-    {medico_filter}
-    {estado_filter}
-    {search_filter}
-    """
-    total = int(db.execute(text(count_sql), params).scalar() or 0)
+    if sincronizar_nombres:
+        invalidate_trazabilidad_cache(fecha_inicio, fecha_fin, sede_id)
+
+    entry = obtener_trazabilidad_base(
+        db,
+        fecha_inicio=fecha_inicio,
+        fecha_fin=fecha_fin,
+        sede_id=sede_id,
+        force_refresh=force_refresh or sincronizar_nombres,
+    )
+    data = _filtrar_pacientes_en_memoria(
+        entry.pacientes,
+        medico_id=medico_id,
+        estado=estado,
+        search=search,
+    )
+    total = len(data)
+
+    if lista_completa:
+        return {
+            "page": 1,
+            "page_size": max(total, 1),
+            "total_records": total,
+            "total_pages": 1,
+            "data": data,
+        }
+
     total_pages = max(1, ceil(total / page_size) if page_size else 1)
     safe_page = min(max(1, page), total_pages)
     offset = (safe_page - 1) * page_size
-    params["off"] = offset
-    params["lim"] = page_size
-
-    data_sql = f"""
-    {_BASE_CTE}
-    SELECT
-        turno_id, ficha, paciente_nombre, cedula, sede_nombre,
-        sala_nombre, letra, eps_nombre, prioridad_nombre,
-        ventanilla_numero, recepcionista_usuario, facturador_usuario,
-        consultorio_numero,
-        hora_recepcion, hora_facturacion, hora_inicio_facturacion,
-        hora_fin_facturacion, hora_fin_atencion, hora_llamado_medico,
-        demora_recepcion_facturacion_seg, tiempo_atencion_facturacion_seg,
-        demora_facturacion_medico_seg, tiempo_total_seg, tiempo_total_ciclo_seg,
-        medico_id, medico_nombre, estado_trazabilidad
-    FROM trace
-    WHERE 1=1
-    {medico_filter}
-    {estado_filter}
-    {search_filter}
-    ORDER BY hora_recepcion DESC NULLS LAST, turno_id DESC
-    OFFSET :off ROWS FETCH NEXT :lim ROWS ONLY
-    """
-    rows = db.execute(text(data_sql), params).mappings().all()
-    usernames: set[str] = set()
-    for r in rows:
-        for key in ("recepcionista_usuario", "facturador_usuario"):
-            u = r.get(key)
-            if u and str(u).strip():
-                usernames.add(str(u).strip())
-    idemed_map = fetch_idemed_by_usernames(db, list(usernames)) if usernames else {}
-    data = [_paciente_row_from_db(r, idemed_map) for r in rows]
+    page_data = data[offset : offset + page_size]
     return {
         "page": safe_page,
         "page_size": page_size,
         "total_records": total,
         "total_pages": total_pages,
-        "data": data,
+        "data": page_data,
     }

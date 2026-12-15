@@ -13,6 +13,8 @@ export type TrazabilidadOutletContext = {
   fechaFin: string;
   sedeId: number | "";
   refreshNonce: number;
+  /** True solo tras pulsar Actualizar (invalida caché backend 30s). */
+  refreshForce: boolean;
 };
 
 const labelInputClass =
@@ -23,6 +25,7 @@ export function TrazabilidadDigiturnoLayout({ token, sedes }: { token: string; s
   const [fechaFin, setFechaFin] = useState(todayIsoBogota());
   const [sedeId, setSedeId] = useState<number | "">("");
   const [refreshNonce, setRefreshNonce] = useState(0);
+  const [refreshForce, setRefreshForce] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   const outletCtx: TrazabilidadOutletContext = {
@@ -32,6 +35,7 @@ export function TrazabilidadDigiturnoLayout({ token, sedes }: { token: string; s
     fechaFin,
     sedeId,
     refreshNonce,
+    refreshForce,
   };
 
   return (
@@ -43,7 +47,10 @@ export function TrazabilidadDigiturnoLayout({ token, sedes }: { token: string; s
             type="date"
             className={labelInputClass}
             value={fechaInicio}
-            onChange={(e) => setFechaInicio(e.target.value)}
+            onChange={(e) => {
+              setRefreshForce(false);
+              setFechaInicio(e.target.value);
+            }}
           />
         </label>
         <label className="text-sm font-medium text-slate-600">
@@ -52,7 +59,10 @@ export function TrazabilidadDigiturnoLayout({ token, sedes }: { token: string; s
             type="date"
             className={labelInputClass}
             value={fechaFin}
-            onChange={(e) => setFechaFin(e.target.value)}
+            onChange={(e) => {
+              setRefreshForce(false);
+              setFechaFin(e.target.value);
+            }}
           />
         </label>
         <label className="min-w-[200px] flex-1 text-sm font-medium text-slate-600 sm:max-w-xs">
@@ -65,13 +75,17 @@ export function TrazabilidadDigiturnoLayout({ token, sedes }: { token: string; s
               { value: "", label: "Todas las sedes" },
               ...sedes.map((s) => ({ value: s.id, label: s.nombre })),
             ]}
-            onChange={(v) => setSedeId(v === "" ? "" : Number(v))}
+            onChange={(v) => {
+              setRefreshForce(false);
+              setSedeId(v === "" ? "" : Number(v));
+            }}
           />
         </label>
         <button
           type="button"
           onClick={() => {
             setRefreshing(true);
+            setRefreshForce(true);
             setRefreshNonce((n) => n + 1);
             window.setTimeout(() => setRefreshing(false), 400);
           }}

@@ -101,6 +101,12 @@ def link_medico_call_created(
         if turno.fecha_fin_fact is None:
             turno.fecha_fin_fact = now
         db.commit()
+        try:
+            from app.services.digiturno_trazabilidad_cache import invalidate_trazabilidad_cache
+
+            invalidate_trazabilidad_cache()
+        except Exception:
+            logger.debug("invalidate_trazabilidad_cache tras llamado médico", exc_info=True)
     except Exception:
         logger.exception("Digiturno: error al vincular llamado médico %s", llamada_id)
         db.rollback()
@@ -123,6 +129,12 @@ def link_medico_call_finished(db: Session, llamada_id: int) -> None:
             turno.estado = "FINALIZADO"
             turno.fecha_finalizacion = now
         db.commit()
+        try:
+            from app.services.digiturno_trazabilidad_cache import invalidate_trazabilidad_cache
+
+            invalidate_trazabilidad_cache()
+        except Exception:
+            logger.debug("invalidate_trazabilidad_cache tras finalizar llamado", exc_info=True)
     except Exception:
         logger.exception("Digiturno: error al finalizar turno para llamada %s", llamada_id)
         db.rollback()

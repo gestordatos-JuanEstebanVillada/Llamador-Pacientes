@@ -15,6 +15,7 @@ from app.routers import (
     locations,
     medicos,
     pantallas,
+    pantalla_video,
     salas_screen,
     websocket_routes,
 )
@@ -61,6 +62,8 @@ app.include_router(calls.router)
 app.include_router(medicos.router)
 app.include_router(salas_screen.router)
 app.include_router(pantallas.router)
+app.include_router(pantalla_video.public_router)
+app.include_router(pantalla_video.admin_router)
 app.include_router(admin.router)
 app.include_router(dashboard.router)
 app.include_router(digiturno.router)

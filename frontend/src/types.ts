@@ -230,11 +230,27 @@ export interface PantallaModoEvent {
   modo_visualizacion: ModoVisualizacion;
 }
 
+export type PantallaVideoTipo = "default" | "youtube";
+
+export interface PantallaVideoConfig {
+  tipo: PantallaVideoTipo;
+  url: string;
+  youtube_id: string;
+  nombre_archivo: string;
+  actualizado_en: string;
+}
+
+export interface VideoConfigUpdatedEvent {
+  type: "VIDEO_CONFIG_UPDATED";
+  data: PantallaVideoConfig;
+}
+
 export type ScreenWsMessage =
   | PatientCallEvent
   | DigiturnoLlamadoEvent
   | DigiturnoColaEvent
   | PantallaModoEvent
+  | VideoConfigUpdatedEvent
   | { type: "idle" }
   | { type: "ping" }
   | { type: "pong" };
@@ -431,9 +447,15 @@ export interface DigiturnoTurno {
   letra?: string;
   nombre_eps?: string;
   ventanilla_numero?: string | null;
+  ventanilla_nombre?: string | null;
   minutos_espera?: number | null;
   observaciones?: string | null;
   sala_nombre?: string;
+  es_reasignado?: boolean;
+  sala_origen_nombre?: string | null;
+  ventanilla_origen_nombre?: string | null;
+  ventanilla_destino_id?: number | null;
+  ventanilla_destino_nombre?: string | null;
 }
 
 export interface CitaCncitConsulta {
@@ -575,6 +597,8 @@ export interface ProduccionFacturacionDesconexionDetalle {
   motivo: string | null;
   ventanilla: string;
   sede: string;
+  fecha_iso?: string | null;
+  fecha?: string | null;
   hora_inicio: string | null;
   hora_fin: string | null;
   duracion_seg: number | null;
@@ -584,11 +608,16 @@ export interface ProduccionFacturacionDesconexionDetalle {
 
 export interface ProduccionFacturacionHoraRow {
   hora: string;
+  etiqueta?: string | null;
   llamados: number;
   facturados: number;
 }
 
 export interface ProduccionFacturacionUbicacionRow {
+  fecha_iso?: string | null;
+  fecha?: string | null;
+  hora_inicio_estancia?: string | null;
+  hora_fin_estancia?: string | null;
   sede_id?: number | null;
   sede_nombre: string;
   sala_id?: number | null;

@@ -63,7 +63,6 @@ function horaInicioFact(p: DigiturnoTrazabilidadPaciente): string {
 }
 
 export function trazabilidadPacienteToExcelRow(p: DigiturnoTrazabilidadPaciente): Record<string, string> {
-  const ciclo = p.tiempo_total_ciclo_seg ?? p.tiempo_total_seg;
   return {
     Ficha: p.ficha,
     Paciente: p.paciente_nombre?.trim() || "Sin nombre registrado",
@@ -83,7 +82,7 @@ export function trazabilidadPacienteToExcelRow(p: DigiturnoTrazabilidadPaciente)
     Médico: p.medico_nombre ?? "",
     "Hora Llamado Médico": fmtDt(p.hora_llamado_medico),
     "Tiempo Fact. → Médico": fmtDur(p.demora_facturacion_medico_seg),
-    "Tiempo Total": fmtDur(ciclo),
+    "Tiempo Total": fmtDur(p.tiempo_total_seg),
     Estado: estadoLabel(p.estado_trazabilidad),
   };
 }
@@ -138,17 +137,13 @@ export type TrazabilidadPacientesFetchParams = {
 
 export async function fetchAllTrazabilidadPacientes(
   token: string,
-  params: TrazabilidadPacientesFetchParams,
+  params: TrazabilidadPacientesFetchParams & { refresh?: boolean },
 ): Promise<DigiturnoTrazabilidadPaciente[]> {
-  const pageSize = 500;
-  let page = 1;
-  const all: DigiturnoTrazabilidadPaciente[] = [];
-  for (;;) {
-    const res = await api.digiturno.trazabilidadPacientes(token, { ...params, page, pageSize });
-    const rows = res.items ?? res.data ?? [];
-    all.push(...rows);
-    if (page >= res.total_pages || rows.length === 0) break;
-    page += 1;
-  }
-  return all;
+  const res = await api.digiturno.trazabilidadPacientes(token, {
+    ...params,
+    estado: params.estado ?? "TODOS",
+    listaCompleta: true,
+    refresh: params.refresh,
+  });
+  return res.items ?? res.data ?? [];
 }
