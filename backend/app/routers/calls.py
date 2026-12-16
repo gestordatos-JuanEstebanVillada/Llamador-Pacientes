@@ -11,7 +11,11 @@ from app.services.call_post_tasks import (
     run_auditoria_llamar_background,
     run_link_medico_call_background,
 )
-from app.services.call_service import call_to_ws_payload, create_patient_call
+from app.services.call_service import (
+    call_to_ws_payload,
+    create_patient_call,
+    obtener_ultimos_llamados_medicos_sala_ws,
+)
 from app.services.presence_service import touch_presence_from_call
 from app.websocket.admin_presence_manager import notify_consultorios_presencia_actualizada
 from app.websocket.manager import sala_manager
@@ -68,6 +72,7 @@ async def create_call(
 
     sala = llamada.consultorio.sala
     ws_payload = call_to_ws_payload(llamada)
+    ws_payload["llamados_medicos"] = obtener_ultimos_llamados_medicos_sala_ws(db, sala.id, limit=30)
 
     touch_presence_from_call(db, user, consultorio)
     await notify_consultorios_presencia_actualizada()
@@ -91,7 +96,7 @@ async def create_call(
         response,
     )
 
-    background_tasks.add_task(sala_manager.send_to_sala, sala.id, ws_payload)
+    await sala_manager.send_to_sala(sala.id, ws_payload)
     background_tasks.add_task(
         run_link_medico_call_background,
         llamada.id,

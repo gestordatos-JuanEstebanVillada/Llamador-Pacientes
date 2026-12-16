@@ -1,3 +1,5 @@
+import { normalizarNombrePacienteParaTTS } from "./patientNamePhonetics";
+
 /** Duración aproximada del timbre generado con Web Audio API (ms). */
 const WEB_AUDIO_CHIME_MS = 980;
 
@@ -29,7 +31,19 @@ export async function resumeAudioContext(ctx: AudioContext): Promise<void> {
   }
 }
 
-const PREFERRED_SPANISH_VOICE_LANGS = ["es-co", "es-us", "es-mx", "es-419", "es-es"] as const;
+const PREFERRED_SPANISH_VOICE_LANGS = ["es-co", "es-419", "es-us", "es-mx", "es-es"] as const;
+
+const PREFERRED_VOICE_NAME_PATTERNS = [
+  /google.*español/i,
+  /google.*spanish/i,
+  /microsoft.*salom[eé]/i,
+  /microsoft.*gonzalo/i,
+  /microsoft.*sabina/i,
+  /microsoft.*paulina/i,
+  /microsoft.*helena/i,
+  /español.*colombia/i,
+  /spanish.*colombia/i,
+] as const;
 
 const DEFAULT_TTS_LANG = "es-CO";
 
@@ -37,9 +51,15 @@ const VOICES_WAIT_MS = 2_500;
 
 let voicesRef: SpeechSynthesisVoice[] = [];
 
+const EXCLUDED_VOICE_NAME_RE =
+  /multilingual|english|\bUS\b|\bUK\b|\bdavid\b|\bzira\b|\bmark\b/i;
+
 function isSpanishVoice(v: SpeechSynthesisVoice): boolean {
   const lang = (v.lang || "").trim().toLowerCase();
-  return lang.startsWith("es") && !lang.startsWith("en");
+  if (!lang.startsWith("es") || lang.startsWith("en")) return false;
+  const name = v.name || "";
+  if (EXCLUDED_VOICE_NAME_RE.test(name)) return false;
+  return true;
 }
 
 function syncVoicesRef(synth: SpeechSynthesis): void {
@@ -60,6 +80,23 @@ function getVoicesList(synth: SpeechSynthesis): SpeechSynthesisVoice[] {
 export function initScreenSpeechVoices(): void {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
   syncVoicesRef(window.speechSynthesis);
+}
+
+const TTS_NO_SPANISH_VOICE_WARNING =
+  "[TTS] No se encontró ninguna voz es-* utilizable. Instale un paquete de voz en español " +
+  "(Colombia o Latinoamérica) en Windows: Configuración → Hora e idioma → Voz, y reinicie Chrome.";
+
+/** Registra en consola la voz es-* elegida (p. ej. al abrir /pantalla/view). */
+export async function logSpanishVoiceDiagnostics(): Promise<void> {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+  const synth = window.speechSynthesis;
+  await waitForSpanishVoices(synth);
+  const voice = pickSpanishVoice(synth);
+  if (voice) {
+    console.info("[TTS] Voz en español seleccionada:", { nombre: voice.name, lang: voice.lang });
+  } else {
+    console.warn(TTS_NO_SPANISH_VOICE_WARNING);
+  }
 }
 
 function waitForSpanishVoices(synth: SpeechSynthesis): Promise<SpeechSynthesisVoice[]> {
@@ -91,135 +128,12 @@ if (typeof window !== "undefined" && "speechSynthesis" in window) {
   synth.addEventListener("voiceschanged", () => syncVoicesRef(synth));
 }
 
-const PARTICULAS_NOMBRE = new Set(["de", "del", "la", "las", "los", "y", "e"]);
-
-/** Restauración de tildes (clave sin acentos, minúsculas). */
-const TTS_ACCENT_DICTIONARY: Record<string, string> = {
-  maria: "María",
-  lucia: "Lucía",
-  sofia: "Sofía",
-  rocio: "Rocío",
-  dario: "Darío",
-  matias: "Matías",
-  elias: "Elías",
-  isaias: "Isaías",
-  tobias: "Tobías",
-  estefania: "Estefanía",
-  valeria: "Valeria",
-  garcia: "García",
-  mejia: "Mejía",
-  diaz: "Díaz",
-  arias: "Arias",
-  chavarria: "Chavarría",
-  echeverria: "Echeverría",
-  berrio: "Berrío",
-  rios: "Ríos",
-  jose: "José",
-  jesus: "Jesús",
-  raul: "Raúl",
-  saul: "Saúl",
-  andres: "Andrés",
-  angel: "Ángel",
-  angela: "Ángela",
-  cesar: "César",
-  oscar: "Óscar",
-  hector: "Héctor",
-  victor: "Víctor",
-  nestor: "Néstor",
-  monica: "Mónica",
-  veronica: "Verónica",
-  martin: "Martín",
-  simon: "Simón",
-  joaquin: "Joaquín",
-  sebastian: "Sebastián",
-  nicolas: "Nicolás",
-  tomas: "Tomás",
-  fabian: "Fabián",
-  julian: "Julián",
-  adrian: "Adrián",
-  german: "Germán",
-  ivan: "Iván",
-  ruben: "Rubén",
-  efrain: "Efraín",
-  ramon: "Ramón",
-  alvaro: "Álvaro",
-  ines: "Inés",
-  belen: "Belén",
-  noemi: "Noemí",
-  rodriguez: "Rodríguez",
-  martinez: "Martínez",
-  gonzalez: "González",
-  fernandez: "Fernández",
-  hernandez: "Hernández",
-  gomez: "Gómez",
-  perez: "Pérez",
-  sanchez: "Sánchez",
-  ramirez: "Ramírez",
-  jimenez: "Jiménez",
-  lopez: "López",
-  alvarez: "Álvarez",
-  gutierrez: "Gutiérrez",
-  velasquez: "Velásquez",
-  vasquez: "Vásquez",
-  benitez: "Benítez",
-  cortes: "Cortés",
-  suarez: "Suárez",
-  nunez: "Núñez",
-  munoz: "Muñoz",
-  cardenas: "Cárdenas",
-  bermudez: "Bermúdez",
-  mendez: "Méndez",
-  chavez: "Chávez",
-  ordonez: "Ordóñez",
-  patino: "Patiño",
-  castano: "Castaño",
-  pena: "Peña",
-  acuna: "Acuña",
-  avila: "Ávila",
-  davila: "Dávila",
-  cordoba: "Córdoba",
-  botero: "Botero",
-  quintero: "Quintero",
-  giraldo: "Giraldo",
-  restrepo: "Restrepo",
-  jaramillo: "Jaramillo",
-  ocampo: "Ocampo",
-  arango: "Arango",
-};
-
-function dictionaryKey(word: string): string {
-  return word
-    .toLocaleLowerCase("es-CO")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "");
-}
-
-function restoreWordAccents(titleWord: string, index: number): string {
-  const key = dictionaryKey(titleWord);
-  if (TTS_ACCENT_DICTIONARY[key]) return TTS_ACCENT_DICTIONARY[key];
-  const lower = titleWord.toLocaleLowerCase("es-CO");
-  if (index > 0 && PARTICULAS_NOMBRE.has(lower)) return lower;
-  if (!titleWord) return titleWord;
-  return titleWord.charAt(0).toLocaleUpperCase("es-CO") + titleWord.slice(1).toLocaleLowerCase("es-CO");
-}
-
 /**
  * Formato fonético solo para audio (no altera lo mostrado en pantalla).
+ * Minúsculas + reglas fonéticas universales en español (excepciones mínimas).
  */
 export function formatearNombreParaVoz(texto: string): string {
-  return texto
-    .trim()
-    .replace(/\s+/g, " ")
-    .split(" ")
-    .filter(Boolean)
-    .map((word, index) => {
-      const stripped = word.replace(/[^a-zA-ZáéíóúüñÁÉÍÓÚÜÑ]/g, "");
-      if (!stripped) return word;
-      const title =
-        stripped.charAt(0).toLocaleUpperCase("es-CO") + stripped.slice(1).toLocaleLowerCase("es-CO");
-      return restoreWordAccents(title, index);
-    })
-    .join(" ");
+  return normalizarNombrePacienteParaTTS(texto);
 }
 
 /**
@@ -241,30 +155,52 @@ export function formatPatientNameForTTS(paciente: string): string {
 
 let lockedPatientVoice: SpeechSynthesisVoice | null = null;
 
+function scoreSpanishVoice(v: SpeechSynthesisVoice): number {
+  const lang = (v.lang || "").toLowerCase();
+  let score = 0;
+  for (let i = 0; i < PREFERRED_SPANISH_VOICE_LANGS.length; i++) {
+    const prefix = PREFERRED_SPANISH_VOICE_LANGS[i];
+    if (lang.startsWith(prefix)) {
+      score += 200 - i * 10;
+      break;
+    }
+  }
+  if (!lang.startsWith("es")) return -1;
+  for (const pattern of PREFERRED_VOICE_NAME_PATTERNS) {
+    if (pattern.test(v.name)) {
+      score += 40;
+      break;
+    }
+  }
+  if (v.localService) score += 5;
+  return score;
+}
+
 function pickSpanishVoice(synth: SpeechSynthesis): SpeechSynthesisVoice | null {
   const voices = getVoicesList(synth);
   const allVoices = voices.length > 0 ? voices : synth.getVoices().filter(isSpanishVoice);
 
   if (
     lockedPatientVoice &&
-    allVoices.some((v) => v.voiceURI === lockedPatientVoice!.voiceURI && isSpanishVoice(v))
+    allVoices.some(
+      (v) => v.voiceURI === lockedPatientVoice!.voiceURI && isSpanishVoice(v) && !EXCLUDED_VOICE_NAME_RE.test(v.name),
+    )
   ) {
     return lockedPatientVoice;
   }
 
   if (allVoices.length === 0) return null;
 
-  let chosen: SpeechSynthesisVoice | null = null;
-  for (const prefix of PREFERRED_SPANISH_VOICE_LANGS) {
-    const match = allVoices.find((v) => v.lang.toLowerCase().startsWith(prefix));
-    if (match) {
-      chosen = match;
-      break;
-    }
-  }
-  if (!chosen) chosen = allVoices[0] ?? null;
+  const ranked = [...allVoices].sort((a, b) => scoreSpanishVoice(b) - scoreSpanishVoice(a));
+  const chosen = ranked[0] ?? null;
   lockedPatientVoice = chosen;
   return chosen;
+}
+
+/** Voz en español para locución (es-CO / es-419 / es-ES); nunca en-US. */
+export function obtenerVozEspanol(synth?: SpeechSynthesis): SpeechSynthesisVoice | null {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
+  return pickSpanishVoice(synth ?? window.speechSynthesis);
 }
 
 function utteranceLangForVoice(voice: SpeechSynthesisVoice | null): string {
@@ -275,8 +211,8 @@ function utteranceLangForVoice(voice: SpeechSynthesisVoice | null): string {
 
 export function buildPatientCallSpeechPhrase(paciente: string, consultorio: string): string {
   const nombreParaVoz = formatearNombreParaVoz(paciente);
-  const consultorioParaVoz = consultorio.trim();
-  return `Paciente, ${nombreParaVoz}, por favor dirigirse al consultorio ${consultorioParaVoz}.`;
+  const consultorioParaVoz = consultorio.trim().toLocaleLowerCase("es-CO");
+  return `Paciente: ${nombreParaVoz}, por favor pasar al consultorio ${consultorioParaVoz}.`;
 }
 
 export type SpeakPatientCallOptions = {
@@ -418,6 +354,13 @@ export async function speakPatientCallAsync(
   const text = buildPatientCallSpeechPhrase(paciente, consultorio);
   const voice = pickSpanishVoice(synth);
   const utteranceLang = utteranceLangForVoice(voice);
+  if (import.meta.env.DEV) {
+    console.info("[TTS paciente]", {
+      texto: text,
+      voz: voice?.name ?? "(por defecto del motor)",
+      lang: utteranceLang,
+    });
+  }
 
   await new Promise<void>((resolve) => {
     let passesCompleted = 0;

@@ -12,6 +12,15 @@ export interface DigiturnoColaWsEvent {
   sala_id?: number;
   action?: string;
   codigo_ficha?: string;
+  ventanilla_id?: number;
+  llamado_automatico?: boolean;
+  tiempo_espera_segundos?: number;
+  ventanilla_nombre?: string;
+  ventanilla_numero?: string;
+  usuario_saliente_id?: number | null;
+  usuario_entrante_id?: number;
+  usuario_entrante_username?: string;
+  usuario_entrante_nombre?: string;
 }
 
 function wsUrl(salaId: number, token: string): string {
@@ -94,7 +103,12 @@ export function useDigiturnoColaWs(
             }
             return;
           }
-          if (msg.type === "digiturno_cola_actualizada" || msg.type === "digiturno_llamado") {
+          if (
+            msg.type === "digiturno_cola_actualizada" ||
+            msg.type === "digiturno_llamado" ||
+            msg.type === "ventanilla_config_actualizada" ||
+            msg.type === "ventanilla_relevada"
+          ) {
             onColaRef.current(msg);
           }
         } catch {

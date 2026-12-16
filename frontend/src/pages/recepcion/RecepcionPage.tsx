@@ -12,6 +12,7 @@ import { BrandLogo } from "../../components/BrandLogo";
 import { AdminLoader } from "../../components/admin/AdminLoader";
 import { Modal } from "../../components/admin/Modal";
 import { CncitPacienteModal } from "../../components/digiturno/CncitPacienteModal";
+import { PrioridadTurnoBadge } from "../../components/digiturno/PrioridadTurnoBadge";
 import { CustomSelect } from "../../components/ui/CustomSelect";
 import {
   clearRecepcionConfig,
@@ -26,6 +27,11 @@ import { useSedeSalaCatalog } from "../../hooks/useSedeSalaCatalog";
 import { api } from "../../lib/api";
 import { formatDigiturnoTimeBogota, todayIsoBogota } from "../../lib/dateBogota";
 import { formatVentanillaLabel } from "../../lib/formatVentanillaLabel";
+import {
+  esPrioridadTiempoLimite,
+  etiquetaDoblePrioridad,
+  etiquetaPrioridadTurno,
+} from "../../lib/digiturnoPrioridad";
 import { buildThermalTicketPayload, printThermalTicket } from "../../lib/thermalTicketPrint";
 import type {
   DigiturnoDestinosReasignacion,
@@ -173,6 +179,7 @@ export default function RecepcionPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const [letraId, setLetraId] = useState<number | null>(null);
   const [prioridadId, setPrioridadId] = useState<number | null>(null);
+  const [conTiempoLimite, setConTiempoLimite] = useState(false);
   const [turnos, setTurnos] = useState<DigiturnoTurno[]>([]);
   const [isFichasOpen, setIsFichasOpen] = useState(false);
   const [fichasLoading, setFichasLoading] = useState(false);
@@ -371,7 +378,7 @@ export default function RecepcionPage() {
           sedeNombre: cfg.sedeNombre ?? "",
           salaNombre: destino,
           epsNombre: turno.nombre_eps?.trim() || "—",
-          prioridadNombre: turno.prioridad_nombre?.trim() || "General",
+          prioridadNombre: etiquetaPrioridadTurno(turno),
           fichaCodigo: turno.codigo_ficha?.trim() || "—",
           fechaRecepcionIso: fechaIso,
         }),
@@ -462,6 +469,22 @@ export default function RecepcionPage() {
   useEffect(() => {
     if (prioridadId == null && prioridadDefault) setPrioridadId(prioridadDefault.id);
   }, [prioridadDefault, prioridadId]);
+
+  const prioridadSeleccionada = useMemo(
+    () => (prioridadId != null ? prioridades.find((p) => p.id === prioridadId) : undefined),
+    [prioridades, prioridadId],
+  );
+
+  const esSoloTiempoLimite = Boolean(
+    prioridadSeleccionada && esPrioridadTiempoLimite(prioridadSeleccionada.nombre),
+  );
+
+  const prioridadResumenEmision = useMemo(() => {
+    if (!prioridadSeleccionada) return null;
+    if (esSoloTiempoLimite) return prioridadSeleccionada.nombre.trim();
+    if (conTiempoLimite) return etiquetaDoblePrioridad(prioridadSeleccionada.nombre);
+    return prioridadSeleccionada.nombre.trim();
+  }, [prioridadSeleccionada, esSoloTiempoLimite, conTiempoLimite]);
 
   const liberarPuestoActual = useCallback(async () => {
     if (!token) return;
@@ -586,6 +609,7 @@ export default function RecepcionPage() {
         sala_id: salaDestinoId,
         letra_id: letraId,
         prioridad_id: prioridadId,
+        tiene_tiempo_limite: !esSoloTiempoLimite && conTiempoLimite,
         paciente_cedula: cedula.trim(),
         paciente_nombre: pacienteNombreDetectado,
       });
@@ -596,6 +620,7 @@ export default function RecepcionPage() {
       setConsultaCncit(null);
       setLetraId(null);
       if (prioridadDefault) setPrioridadId(prioridadDefault.id);
+      setConTiempoLimite(false);
       setCurrentPage(1);
       setTotalFichasHoy((n) => n + 1);
       if (isFichasOpen) await fetchFichasHoy();
@@ -829,7 +854,10 @@ export default function RecepcionPage() {
                     <button
                       key={p.id}
                       type="button"
-                      onClick={() => setPrioridadId(p.id)}
+                      onClick={() => {
+                        setPrioridadId(p.id);
+                        setConTiempoLimite(false);
+                      }}
                       className={`rounded-full border px-3 py-1.5 text-sm transition-colors ${
                         prioridadId === p.id
                           ? "border-rose-400 bg-rose-50 font-medium text-rose-700"
@@ -840,6 +868,51 @@ export default function RecepcionPage() {
                     </button>
                   ))}
                   </div>
+                  {prioridadSeleccionada && !esSoloTiempoLimite ? (
+                    <div className="mt-3 flex flex-col gap-2 rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-slate-800">
+                          ¿Con Tiempo límite? (Doble prioridad)
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          Tiempo límite adicional sobre la prioridad elegida
+                        </p>
+                      </div>
+                      <label className="flex shrink-0 cursor-pointer items-center gap-3">
+                        <span
+                          className={`text-xs font-semibold ${conTiempoLimite ? "text-slate-400" : "text-slate-700"}`}
+                        >
+                          No
+                        </span>
+                        <span className="relative inline-flex h-7 w-12 shrink-0">
+                          <input
+                            type="checkbox"
+                            className="peer sr-only"
+                            checked={conTiempoLimite}
+                            onChange={(e) => setConTiempoLimite(e.target.checked)}
+                            aria-label="¿Con tiempo límite?"
+                          />
+                          <span className="absolute inset-0 rounded-full bg-slate-300 transition peer-checked:bg-amber-500 peer-focus-visible:ring-2 peer-focus-visible:ring-amber-300" />
+                          <span className="absolute left-0.5 top-0.5 h-6 w-6 rounded-full bg-white shadow transition peer-checked:translate-x-5" />
+                        </span>
+                        <span
+                          className={`text-xs font-semibold ${conTiempoLimite ? "text-amber-700" : "text-slate-400"}`}
+                        >
+                          Sí
+                        </span>
+                      </label>
+                    </div>
+                  ) : null}
+                  {conTiempoLimite && prioridadSeleccionada && !esSoloTiempoLimite ? (
+                    <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900">
+                      Doble prioridad: {etiquetaDoblePrioridad(prioridadSeleccionada.nombre)}
+                    </p>
+                  ) : null}
+                  {prioridadResumenEmision && conTiempoLimite && !esSoloTiempoLimite ? (
+                    <p className="mt-1 text-xs text-slate-500">
+                      Prioridad asignada: {prioridadResumenEmision}
+                    </p>
+                  ) : null}
                 </FieldBlock>
               </div>
 
@@ -1139,7 +1212,9 @@ export default function RecepcionPage() {
                                           </span>
                                         </td>
                                         <td className="px-4 py-3 text-slate-700">{t.nombre_eps}</td>
-                                        <td className="px-4 py-3 text-slate-600">{t.prioridad_nombre}</td>
+                                        <td className="px-4 py-3">
+                                          <PrioridadTurnoBadge turno={t} />
+                                        </td>
                                         <td className="px-4 py-3">
                                           {ventanillaLabel ? (
                                             <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
@@ -1275,7 +1350,7 @@ export default function RecepcionPage() {
               </p>
             </div>
             <p className="mt-3 font-medium text-slate-800">{ticket.nombre_eps ?? "—"}</p>
-            <p className="text-sm text-slate-500">{ticket.prioridad_nombre ?? "General"}</p>
+            <p className="text-sm text-slate-500">{etiquetaPrioridadTurno(ticket)}</p>
             <button
               type="button"
               className="mt-4 inline-flex items-center justify-center gap-2 rounded-xl border border-gray-200 bg-white px-4 py-2 text-sm font-medium text-slate-800 shadow-sm hover:border-rose-200 hover:bg-rose-50"

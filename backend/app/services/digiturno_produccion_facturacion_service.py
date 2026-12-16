@@ -10,6 +10,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.auth.roles import SQL_USUARIO_ROL_AUTORIZACIONES, SQL_USUARIO_ROL_FACTURACION
 from app.services.digiturno_facturacion_conexion_service import (
     load_desconexiones_rango,
     parse_desconexiones_auditoria,
@@ -159,11 +160,27 @@ def _es_facturado(row: dict[str, Any]) -> bool:
     return row.get("fecha_fin_fact") is not None
 
 
-def _load_facturadores(db: Session, ini: date, fin: date) -> list[dict[str, Any]]:
-    sql = """
+def _load_usuarios_operadores(
+    db: Session,
+    ini: date,
+    fin: date,
+    sql_usuario_rol: str,
+    *,
+    listar_todos_rol: bool,
+) -> list[dict[str, Any]]:
+    if listar_todos_rol:
+        sql = f"""
+        SELECT u.ID AS usuario_id, u.USERNAME AS username, u.ACTIVO AS activo
+        FROM LLAMADOR_USUARIOS u
+        WHERE {sql_usuario_rol}
+        ORDER BY u.USERNAME
+        """
+        rows = db.execute(text(sql)).mappings().all()
+        return [dict(r) for r in rows]
+    sql = f"""
     SELECT u.ID AS usuario_id, u.USERNAME AS username, u.ACTIVO AS activo
     FROM LLAMADOR_USUARIOS u
-    WHERE UPPER(TRIM(u.ROL)) = 'FACTURACION'
+    WHERE {sql_usuario_rol}
       AND (
         u.ACTIVO = 1
         OR u.ID IN (
@@ -175,8 +192,17 @@ def _load_facturadores(db: Session, ini: date, fin: date) -> list[dict[str, Any]
       )
     ORDER BY u.USERNAME
     """
-    rows = db.execute(text(sql), {"ini": ini.strftime("%Y-%m-%d"), "fin": fin.strftime("%Y-%m-%d")}).mappings().all()
+    rows = db.execute(
+        text(sql),
+        {"ini": ini.strftime("%Y-%m-%d"), "fin": fin.strftime("%Y-%m-%d")},
+    ).mappings().all()
     return [dict(r) for r in rows]
+
+
+def _load_facturadores(db: Session, ini: date, fin: date) -> list[dict[str, Any]]:
+    return _load_usuarios_operadores(
+        db, ini, fin, SQL_USUARIO_ROL_FACTURACION, listar_todos_rol=False
+    )
 
 
 def _load_turnos(
@@ -232,12 +258,14 @@ def _load_turnos(
     return [dict(r) for r in db.execute(text(sql), params).mappings().all()]
 
 
-def _load_audit_llamados(db: Session, start_ts: datetime, end_ts: datetime) -> list[dict[str, Any]]:
-    sql = """
+def _load_audit_llamados(
+    db: Session, start_ts: datetime, end_ts: datetime, *, sql_usuario_rol: str
+) -> list[dict[str, Any]]:
+    sql = f"""
     SELECT a.USUARIO_ID AS usuario_id, a.ACCION AS accion, a.DETALLES AS detalles, a.FECHA AS fecha
     FROM LLAMADOR_AUDITORIA a
     INNER JOIN LLAMADOR_USUARIOS u ON u.ID = a.USUARIO_ID
-    WHERE UPPER(TRIM(u.ROL)) = 'FACTURACION'
+    WHERE {sql_usuario_rol}
       AND a.FECHA >= :start_ts AND a.FECHA <= :end_ts
       AND (
         UPPER(a.ACCION) LIKE '%LLAMAR%'
@@ -249,7 +277,13 @@ def _load_audit_llamados(db: Session, start_ts: datetime, end_ts: datetime) -> l
 
 
 def _load_no_presentado_attribution(
-    db: Session, ini: date, fin: date, start_ts: datetime, end_ts: datetime
+    db: Session,
+    ini: date,
+    fin: date,
+    start_ts: datetime,
+    end_ts: datetime,
+    *,
+    sql_usuario_rol: str,
 ) -> dict[int, int]:
     """Atribución heurística: auditoría DIGITURNO del facturador cerca del cierre de la ficha."""
     sql = """
@@ -265,11 +299,11 @@ def _load_no_presentado_attribution(
     if not turnos:
         return {}
 
-    audit_sql = """
+    audit_sql = f"""
     SELECT a.USUARIO_ID AS usuario_id, a.DETALLES AS detalles, a.FECHA AS fecha
     FROM LLAMADOR_AUDITORIA a
     INNER JOIN LLAMADOR_USUARIOS u ON u.ID = a.USUARIO_ID
-    WHERE UPPER(TRIM(u.ROL)) = 'FACTURACION'
+    WHERE {sql_usuario_rol}
       AND a.MODULO = 'DIGITURNO'
       AND a.FECHA >= :start_ts AND a.FECHA <= :end_ts
     """
@@ -337,27 +371,38 @@ def _avg(vals: list[int]) -> int | None:
     return int(round(sum(vals) / len(vals)))
 
 
-def produccion_facturacion(
+def _build_operador_produccion_rows(
     db: Session,
-    fecha_inicio: date | None,
-    fecha_fin: date | None,
-    sede_id: int | None = None,
-    sala_id: int | None = None,
-    facturador_id: int | None = None,
-) -> dict[str, Any]:
-    ini, fin = _parse_fechas(fecha_inicio, fecha_fin)
+    ini: date,
+    fin: date,
+    *,
+    sede_id: int | None,
+    sala_id: int | None,
+    usuario_id: int | None,
+    sql_usuario_rol: str,
+    rol_desconexion: str,
+    listar_todos_usuarios_rol: bool,
+    efectividad_sobre_total_llamados: bool,
+) -> list[dict[str, Any]]:
     start_ts, end_ts = day_bounds_bogota_naive_inclusive(ini, fin)
 
-    facturadores = _load_facturadores(db, ini, fin)
+    facturadores = _load_usuarios_operadores(
+        db, ini, fin, sql_usuario_rol, listar_todos_rol=listar_todos_usuarios_rol
+    )
     usernames = [str(f["username"]) for f in facturadores if f.get("username")]
     idemed_map = fetch_idemed_by_usernames(db, usernames) if usernames else {}
 
     turnos = _load_turnos(db, ini, fin, sede_id, sala_id)
-    audit_llamados = _load_audit_llamados(db, start_ts, end_ts)
-    np_attr = _load_no_presentado_attribution(db, ini, fin, start_ts, end_ts)
+    fac_ids = {int(f["usuario_id"]) for f in facturadores}
+    audit_llamados = _load_audit_llamados(
+        db, start_ts, end_ts, sql_usuario_rol=sql_usuario_rol
+    )
+    np_attr = _load_no_presentado_attribution(
+        db, ini, fin, start_ts, end_ts, sql_usuario_rol=sql_usuario_rol
+    )
     vent_map, sede_map = _load_ventanilla_sede_maps(db)
     _, descon_by_user = parse_desconexiones_auditoria(
-        load_desconexiones_rango(db, start_ts, end_ts),
+        load_desconexiones_rango(db, start_ts, end_ts, rol_operador=rol_desconexion),
         vent_map,
         sede_map,
     )
@@ -369,6 +414,8 @@ def produccion_facturacion(
         if uid is None:
             continue
         uid_i = int(uid)
+        if uid_i not in fac_ids:
+            continue
         audit_by_user[uid_i] += 1
         ficha = _extract_ficha(a.get("detalles"))
         if ficha:
@@ -381,13 +428,15 @@ def produccion_facturacion(
             uid = np_attr.get(int(row["turno_id"]))
         if uid is None:
             continue
+        if int(uid) not in fac_ids:
+            continue
         by_user_turnos[int(uid)].append(row)
 
     facturador_rows: list[dict[str, Any]] = []
 
     for fac in facturadores:
         uid = int(fac["usuario_id"])
-        if facturador_id is not None and uid != facturador_id:
+        if usuario_id is not None and uid != usuario_id:
             continue
         username = str(fac["username"] or "")
         nombre = idemed_map.get(username.upper()) or username
@@ -407,7 +456,10 @@ def produccion_facturacion(
             1 for t in user_turnos if str(t.get("estado") or "").upper() == "NO_PRESENTADO"
         )
 
-        tasa = round((facturados / pacientes_llamados) * 100, 1) if pacientes_llamados else 0.0
+        if efectividad_sobre_total_llamados:
+            tasa = round((facturados / total_llamados) * 100, 1) if total_llamados else 0.0
+        else:
+            tasa = round((facturados / pacientes_llamados) * 100, 1) if pacientes_llamados else 0.0
 
         atencion_secs: list[int] = []
         espera_secs: list[int] = []
@@ -667,6 +719,53 @@ def produccion_facturacion(
                 "_tiene_actividad": tiene_actividad,
             }
         )
+
+    return facturador_rows
+
+
+def produccion_operadores_autorizaciones(
+    db: Session,
+    fecha_inicio: date | None,
+    fecha_fin: date | None,
+    usuario_id: int | None = None,
+) -> list[dict[str, Any]]:
+    """Detalle por usuario AUTORIZACIONES (misma estructura que producción facturación)."""
+    ini, fin = _parse_fechas(fecha_inicio, fecha_fin)
+    return _build_operador_produccion_rows(
+        db,
+        ini,
+        fin,
+        sede_id=None,
+        sala_id=None,
+        usuario_id=usuario_id,
+        sql_usuario_rol=SQL_USUARIO_ROL_AUTORIZACIONES,
+        rol_desconexion="AUTORIZACIONES",
+        listar_todos_usuarios_rol=True,
+        efectividad_sobre_total_llamados=True,
+    )
+
+
+def produccion_facturacion(
+    db: Session,
+    fecha_inicio: date | None,
+    fecha_fin: date | None,
+    sede_id: int | None = None,
+    sala_id: int | None = None,
+    facturador_id: int | None = None,
+) -> dict[str, Any]:
+    ini, fin = _parse_fechas(fecha_inicio, fecha_fin)
+    facturador_rows = _build_operador_produccion_rows(
+        db,
+        ini,
+        fin,
+        sede_id=sede_id,
+        sala_id=sala_id,
+        usuario_id=facturador_id,
+        sql_usuario_rol=SQL_USUARIO_ROL_FACTURACION,
+        rol_desconexion="FACTURACION",
+        listar_todos_usuarios_rol=False,
+        efectividad_sobre_total_llamados=False,
+    )
 
     facturadores_con_actividad = sum(1 for r in facturador_rows if r.pop("_tiene_actividad", False))
 

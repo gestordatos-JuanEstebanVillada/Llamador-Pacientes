@@ -9,7 +9,9 @@ import { AdminLoader } from "../components/admin/AdminLoader";
 import { ConsultoriosEnVivoPanel } from "../components/admin/ConsultoriosEnVivoPanel";
 import { AdminDashboard } from "../components/admin/AdminDashboard";
 import { PantallaVideoAdminPanel } from "../components/admin/PantallaVideoAdminPanel";
+import { AdminGestorGuard, useGestorAdminModuleDefault } from "../components/admin/AdminGestorGuard";
 import { AdminSidebar } from "../components/admin/AdminSidebar";
+import { GestorModulosPanel } from "../components/admin/GestorModulosPanel";
 import { DigiturnoAdminRoutes } from "../components/admin/digiturno/DigiturnoAdminRoutes";
 import {
   loadAdminPanelModule,
@@ -21,6 +23,13 @@ import { Modal } from "../components/admin/Modal";
 import { SectionVisibilitySwitch } from "../components/admin/SectionVisibilitySwitch";
 import { ToggleSwitch } from "../components/admin/ToggleSwitch";
 import { useAuth } from "../context/AuthContext";
+import {
+  ADMIN_MODULE_CATALOG,
+  hasAdminModule,
+  hasAnyAdminModule,
+  primeraRutaPermitidaGestor,
+  countModulosGestor,
+} from "../lib/adminModules";
 import { api } from "../lib/api";
 import type {
   Consultorio,
@@ -32,7 +41,7 @@ import type {
 } from "../types";
 
 export default function AdminPage() {
-  const { token, rol, logout, isAuthenticated } = useAuth();
+  const { token, rol, modulosPermitidos, syncModulosPermitidos, logout, isAuthenticated } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [adminModule, setAdminModule] = useState<AdminPanelModule>(() => loadAdminPanelModule());
@@ -46,36 +55,68 @@ export default function AdminPage() {
   const [medicosEnVivo, setMedicosEnVivo] = useState(0);
   const [bootstrapping, setBootstrapping] = useState(true);
 
+  const canLoadAdminData = useCallback(
+    (keys: string[]) => rol === "ADMIN" || hasAnyAdminModule(rol, modulosPermitidos, keys),
+    [rol, modulosPermitidos],
+  );
+
   const reload = useCallback(async () => {
     if (!token) return;
     setError(null);
     setBootstrapping(true);
     try {
-      const [se, sa, co, pa, me, us] = await Promise.all([
-        api.admin.listSedes(token),
-        api.admin.listSalas(token),
-        api.admin.listConsultorios(token),
-        api.admin.listPantallas(token),
-        api.admin.listMedicos(token),
-        api.admin.listUsuarios(token),
-      ]);
-      setSedes(se as Sede[]);
-      setSalas(sa as Sala[]);
-      setConsultorios(co as Consultorio[]);
-      setPantallas(pa as Pantalla[]);
-      setMedicos(me as Medico[]);
-      setUsuarios(us as Usuario[]);
+      const tasks: Promise<void>[] = [];
+      if (canLoadAdminData(["sedes", "digiturno-sedes", "salas", "digiturno-salas", "consultorios", "estadisticas", "ventanillas", "letras", "recepcion-admin", "produccion-facturacion", "produccion-autorizaciones", "promedio-especialidad", "trazabilidad"])) {
+        if (canLoadAdminData(["sedes", "digiturno-sedes"])) {
+          tasks.push(api.admin.listSedes(token).then((se) => setSedes(se as Sede[])));
+        }
+        if (canLoadAdminData(["salas", "digiturno-salas"])) {
+          tasks.push(api.admin.listSalas(token).then((sa) => setSalas(sa as Sala[])));
+        }
+        if (canLoadAdminData(["consultorios", "dashboard", "ocupacion_vivo"])) {
+          tasks.push(api.admin.listConsultorios(token).then((co) => setConsultorios(co as Consultorio[])));
+        }
+        if (canLoadAdminData(["pantallas"])) {
+          tasks.push(api.admin.listPantallas(token).then((pa) => setPantallas(pa as Pantalla[])));
+        }
+        if (canLoadAdminData(["dashboard", "consultorios", "ocupacion_vivo"])) {
+          tasks.push(api.admin.listMedicos(token).then((me) => setMedicos(me as Medico[])));
+        }
+        if (canLoadAdminData(["usuarios", "usuarios-digiturno"])) {
+          tasks.push(api.admin.listUsuarios(token).then((us) => setUsuarios(us as Usuario[])));
+        }
+      }
+      await Promise.all(tasks);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Error cargando datos");
     } finally {
       setBootstrapping(false);
     }
-  }, [token]);
+  }, [token, canLoadAdminData]);
 
   useEffect(() => {
     if (!token) return;
+    if (rol === "GESTOR" && !modulosPermitidos.length) {
+      setBootstrapping(false);
+      return;
+    }
     reload();
-  }, [reload, token]);
+  }, [reload, token, rol, modulosPermitidos.length]);
+
+  useEffect(() => {
+    if (!token || (rol !== "GESTOR" && rol !== "ADMIN")) return;
+    void api.me(token).then((u) => {
+      const mods = u.modulos_permitidos ?? (rol === "ADMIN" ? ["*"] : []);
+      if (mods.length && JSON.stringify(mods) !== JSON.stringify(modulosPermitidos)) {
+        syncModulosPermitidos(mods);
+      }
+    });
+  }, [token, rol, modulosPermitidos, syncModulosPermitidos]);
+
+  useGestorAdminModuleDefault(adminModule, (m) => {
+    setAdminModule(m);
+    saveAdminPanelModule(m);
+  });
 
   useEffect(() => {
     if (location.pathname.startsWith("/admin/digiturno")) {
@@ -164,8 +205,19 @@ export default function AdminPage() {
   const handleModuleChange = (module: AdminPanelModule) => {
     saveAdminPanelModule(module);
     setAdminModule(module);
-    navigate(module === "digiturno" ? "/admin/digiturno/estadisticas" : "/admin/dashboard");
+    const sistema = module === "digiturno" ? "DIGITURNO" : "LLAMADOR";
+    const dest =
+      rol === "ADMIN"
+        ? module === "digiturno"
+          ? "/admin/digiturno/estadisticas"
+          : "/admin/dashboard"
+        : ADMIN_MODULE_CATALOG.find(
+            (m) => m.sistema === sistema && hasAdminModule(rol, modulosPermitidos, m.modulo_key),
+          )?.ruta ?? primeraRutaPermitidaGestor(modulosPermitidos) ?? "/admin/dashboard";
+    navigate(dest);
   };
+
+  const canAccess = (moduloKey: string) => hasAdminModule(rol, modulosPermitidos, moduloKey);
 
   return (
     <div className="flex h-screen w-full overflow-hidden bg-slate-50 text-slate-800">
@@ -175,6 +227,8 @@ export default function AdminPage() {
         onLogout={logout}
         medicosEnVivo={medicosEnVivo}
         isAdmin={isAdmin}
+        rol={rol}
+        modulosPermitidos={modulosPermitidos}
       />
 
       <main className="flex-1 h-full min-w-0 overflow-y-auto p-6 bg-slate-50">
@@ -183,6 +237,7 @@ export default function AdminPage() {
         {bootstrapping && !skipBootstrapLoader ? (
           bootstrapLoader
         ) : (
+        <AdminGestorGuard>
         <Routes>
           <Route path="/" element={<Navigate to="dashboard" replace />} />
           <Route
@@ -219,7 +274,7 @@ export default function AdminPage() {
           <Route
             path="pantalla-video"
             element={
-              token && isAdmin ? (
+              token && canAccess("pantalla_video") ? (
                 <PantallaVideoAdminPanel token={token} />
               ) : (
                 <Navigate to="dashboard" replace />
@@ -264,7 +319,7 @@ export default function AdminPage() {
           <Route
             path="digiturno/sedes"
             element={
-              isAdmin ? (
+              canAccess("digiturno-sedes") ? (
                 <CrudSedes token={token!} sedes={sedes} onSaved={reload} canEditDelete={isAdmin} />
               ) : (
                 <Navigate to="/admin/digiturno/estadisticas" replace />
@@ -274,7 +329,7 @@ export default function AdminPage() {
           <Route
             path="digiturno/salas"
             element={
-              isAdmin ? (
+              canAccess("digiturno-salas") ? (
                 <CrudSalas token={token!} sedes={sedes} salas={salas} onSaved={reload} canEditDelete={isAdmin} />
               ) : (
                 <Navigate to="/admin/digiturno/estadisticas" replace />
@@ -289,13 +344,20 @@ export default function AdminPage() {
             path="digiturno/*"
             element={
               token ? (
-                <DigiturnoAdminRoutes token={token} sedes={sedes} salas={salas} isAdmin={isAdmin} />
+                <DigiturnoAdminRoutes
+                  token={token}
+                  sedes={sedes}
+                  salas={salas}
+                  isAdmin={isAdmin}
+                  canAccessModule={canAccess}
+                />
               ) : (
                 <Navigate to="/login" replace />
               )
             }
           />
         </Routes>
+        </AdminGestorGuard>
         )}
       </main>
     </div>
@@ -345,11 +407,19 @@ const DELETE_CONFIRM = "¿Estás seguro de que deseas eliminar este registro?";
 const PAGE_SIZE = 25;
 
 const LLAMADOR_USER_ROLES = ["ADMIN", "GESTOR", "MEDICO", "PANTALLA"] as const;
-const DIGITURNO_USER_ROLES = ["ADMIN", "RECEPCION", "FACTURACION", "PANTALLA"] as const;
+const DIGITURNO_USER_ROLES = ["ADMIN", "GESTOR", "RECEPCION", "FACTURACION", "AUTORIZACIONES", "PANTALLA"] as const;
 
 const SHARED_USER_ROLES = new Set<string>(["ADMIN", "PANTALLA"]);
 
-function usuarioRolBadge(rol: string, variant: "llamador" | "digiturno") {
+function usuarioRolBadge(rol: string, variant: "llamador" | "digiturno", modulos?: string[]) {
+  if (rol === "GESTOR") {
+    const n = countModulosGestor(modulos);
+    return (
+      <span className="inline-flex rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-900 ring-1 ring-amber-100">
+        Gestor · {n} módulo{n === 1 ? "" : "s"} asignado{n === 1 ? "" : "s"}
+      </span>
+    );
+  }
   if (SHARED_USER_ROLES.has(rol)) {
     return (
       <span className="inline-flex rounded-full bg-violet-50 px-2.5 py-0.5 text-xs font-semibold text-violet-800 ring-1 ring-violet-100">
@@ -357,10 +427,17 @@ function usuarioRolBadge(rol: string, variant: "llamador" | "digiturno") {
       </span>
     );
   }
+  if (variant === "digiturno" && rol === "AUTORIZACIONES") {
+    return (
+      <span className="inline-flex rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-800 ring-1 ring-indigo-100">
+        Autorizaciones
+      </span>
+    );
+  }
   if (variant === "digiturno" && (rol === "RECEPCION" || rol === "FACTURACION")) {
     return (
       <span className="inline-flex rounded-full bg-rose-50 px-2.5 py-0.5 text-xs font-semibold text-rose-700 ring-1 ring-rose-100">
-        {rol}
+        {rol === "FACTURACION" ? "Facturación" : rol}
       </span>
     );
   }
@@ -618,8 +695,10 @@ function groupConsultoriosBySedeAndSala(consultorios: Consultorio[]) {
     .sort((a, b) => a.sedeName.localeCompare(b.sedeName, "es"));
 }
 
-function FieldLabel({ children }: { children: ReactNode }) {
-  return <label className="block text-sm text-slate-700 space-y-1">{children}</label>;
+function FieldLabel({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <label className={`block text-sm text-slate-700 space-y-1 ${className ?? ""}`}>{children}</label>
+  );
 }
 
 function inputClass() {
@@ -1320,7 +1399,14 @@ function CrudPantallas({
   );
 }
 
-type UsuarioRol = "ADMIN" | "GESTOR" | "MEDICO" | "PANTALLA" | "RECEPCION" | "FACTURACION";
+type UsuarioRol =
+  | "ADMIN"
+  | "GESTOR"
+  | "MEDICO"
+  | "PANTALLA"
+  | "RECEPCION"
+  | "FACTURACION"
+  | "AUTORIZACIONES";
 
 function CrudUsuarios({
   variant = "llamador",
@@ -1345,8 +1431,10 @@ function CrudUsuarios({
   const [rol, setRol] = useState<UsuarioRol>("MEDICO");
   const [medicoNombre, setMedicoNombre] = useState("");
   const [createError, setCreateError] = useState<string | null>(null);
+  const [createModulos, setCreateModulos] = useState<string[]>([]);
 
   const [edit, setEdit] = useState<Usuario | null>(null);
+  const [editModulos, setEditModulos] = useState<string[]>([]);
   const [editUsername, setEditUsername] = useState("");
   const [editPassword, setEditPassword] = useState("");
   const [editRol, setEditRol] = useState<UsuarioRol>("MEDICO");
@@ -1360,6 +1448,7 @@ function CrudUsuarios({
     setPassword("");
     setRol(defaultCreateRol);
     setMedicoNombre("");
+    setCreateModulos([]);
     setCreateError(null);
     setCreateOpen(true);
   };
@@ -1384,6 +1473,7 @@ function CrudUsuarios({
         rol,
         medico_nombre: rol === "MEDICO" ? medicoNombre.trim().toUpperCase() : null,
         activo: true,
+        modulos_permitidos: rol === "GESTOR" ? createModulos : undefined,
       });
       setUsername("");
       setPassword("");
@@ -1405,6 +1495,7 @@ function CrudUsuarios({
     setEditRol(u.rol as UsuarioRol);
     setEditMedicoNombre(u.medico_nombre ?? "");
     setEditActivo(u.activo);
+    setEditModulos(u.modulos_permitidos ?? []);
     setFormError(null);
   };
 
@@ -1426,6 +1517,9 @@ function CrudUsuarios({
       };
       if (editPassword.trim()) {
         payload.password = editPassword;
+      }
+      if (editRol === "GESTOR") {
+        payload.modulos_permitidos = editModulos;
       }
       await api.admin.updateUsuario(token, edit.id, payload);
       setEdit(null);
@@ -1465,7 +1559,9 @@ function CrudUsuarios({
     }
     return [
       { value: "RECEPCION", label: "RECEPCION" },
-      { value: "FACTURACION", label: "FACTURACION" },
+      { value: "FACTURACION", label: "Facturación" },
+      { value: "AUTORIZACIONES", label: "Autorizaciones" },
+      { value: "GESTOR", label: "GESTOR" },
       { value: "ADMIN", label: "ADMIN (Compartido)" },
       { value: "PANTALLA", label: "PANTALLA (Compartido)" },
     ];
@@ -1580,7 +1676,7 @@ function CrudUsuarios({
         rows={pageItems.map((u) => [
           u.idemed ?? "",
           u.username,
-          usuarioRolBadge(u.rol, variant),
+          usuarioRolBadge(u.rol, variant, u.modulos_permitidos),
           variant === "digiturno" ? "—" : u.medico_nombre ?? "-",
           u.activo ? "Sí" : "No",
           ...actionsCell(canEditDelete, `actions-${u.id}`, () => openEdit(u), () => onDelete(u.id)),
@@ -1592,85 +1688,115 @@ function CrudUsuarios({
         onClose={() => setCreateOpen(false)}
         onSubmit={onCreate}
         submitLabel="Crear"
+        size={rol === "GESTOR" ? "gestor" : "default"}
       >
-        <FieldLabel>
-          Usuario
-          <input className={inputClass()} placeholder="Usuario" value={username} onChange={(e) => setUsername(e.target.value)} required />
-        </FieldLabel>
-        <FieldLabel>
-          Contraseña
-          <input
-            type="password"
-            className={inputClass()}
-            placeholder="Contraseña"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-            minLength={6}
-          />
-        </FieldLabel>
-        <FieldLabel>
-          Rol
-          <CustomSelect
-            className="mt-1"
-            value={rol}
-            options={usuarioFormRoleOptions}
-            onChange={(v) => {
-              const next = String(v) as UsuarioRol;
-              setRol(next);
-              if (next !== "MEDICO") setMedicoNombre("");
-            }}
-          />
-        </FieldLabel>
-        {rol === "MEDICO" && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
           <FieldLabel>
-            Nombre del médico
+            Usuario
+            <input className={inputClass()} placeholder="Usuario" value={username} onChange={(e) => setUsername(e.target.value)} required />
+          </FieldLabel>
+          <FieldLabel>
+            Contraseña
             <input
+              type="password"
               className={inputClass()}
-              placeholder="Ej. JUAN PEREZ GOMEZ"
-              value={medicoNombre}
-              onChange={(e) => setMedicoNombre(e.target.value)}
+              placeholder="Contraseña"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
               required
+              minLength={6}
             />
           </FieldLabel>
+          <FieldLabel>
+            Rol
+            <CustomSelect
+              className="mt-1"
+              value={rol}
+              options={usuarioFormRoleOptions}
+              onChange={(v) => {
+                const next = String(v) as UsuarioRol;
+                setRol(next);
+                if (next !== "MEDICO") setMedicoNombre("");
+              }}
+            />
+          </FieldLabel>
+          {rol === "MEDICO" && (
+            <FieldLabel className="sm:col-span-2 lg:col-span-3">
+              Nombre del médico
+              <input
+                className={inputClass()}
+                placeholder="Ej. JUAN PEREZ GOMEZ"
+                value={medicoNombre}
+                onChange={(e) => setMedicoNombre(e.target.value)}
+                required
+              />
+            </FieldLabel>
+          )}
+        </div>
+        {rol === "ADMIN" && (
+          <p className="rounded-xl border border-violet-100 bg-violet-50 px-3 py-2 text-sm text-violet-900">
+            El rol Admin tiene acceso completo a todos los módulos de Llamador y Digiturno.
+          </p>
+        )}
+        {rol === "GESTOR" && (
+          <GestorModulosPanel value={createModulos} onChange={setCreateModulos} disabled={!canCreateUser} />
         )}
         {createError && <p className="text-sm text-red-600">{createError}</p>}
       </Modal>
-      <Modal open={!!edit} title="Editar usuario" onClose={() => setEdit(null)} onSubmit={onUpdate} saving={saving}>
-        <FieldLabel>
-          Usuario
-          <input className={inputClass()} value={editUsername} onChange={(e) => setEditUsername(e.target.value)} required />
-        </FieldLabel>
-        <FieldLabel>
-          Nueva contraseña (opcional)
-          <input type="password" className={inputClass()} value={editPassword} onChange={(e) => setEditPassword(e.target.value)} minLength={6} placeholder="Dejar vacío para no cambiar" />
-        </FieldLabel>
-        <FieldLabel>
-          Rol
-          <CustomSelect
-            className="mt-1"
-            value={editRol}
-            options={usuarioFormRoleOptions}
-            onChange={(v) => {
-              const next = String(v) as UsuarioRol;
-              setEditRol(next);
-              if (next !== "MEDICO") setEditMedicoNombre("");
-            }}
-          />
-        </FieldLabel>
-        {editRol === "MEDICO" && (
+      <Modal
+        open={!!edit}
+        title="Editar usuario"
+        onClose={() => setEdit(null)}
+        onSubmit={onUpdate}
+        saving={saving}
+        size={editRol === "GESTOR" ? "gestor" : "default"}
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
           <FieldLabel>
-            Nombre del médico
-            <input
-              className={inputClass()}
-              placeholder="Ej. JUAN PEREZ GOMEZ"
-              value={editMedicoNombre}
-              onChange={(e) => setEditMedicoNombre(e.target.value)}
-              required
+            Usuario
+            <input className={inputClass()} value={editUsername} onChange={(e) => setEditUsername(e.target.value)} required />
+          </FieldLabel>
+          <FieldLabel>
+            Nueva contraseña (opcional)
+            <input type="password" className={inputClass()} value={editPassword} onChange={(e) => setEditPassword(e.target.value)} minLength={6} placeholder="Dejar vacío para no cambiar" />
+          </FieldLabel>
+          <FieldLabel>
+            Rol
+            <CustomSelect
+              className="mt-1"
+              value={editRol}
+              options={usuarioFormRoleOptions}
+              onChange={(v) => {
+                const next = String(v) as UsuarioRol;
+                setEditRol(next);
+                if (next !== "MEDICO") setEditMedicoNombre("");
+              }}
             />
           </FieldLabel>
+          {editRol === "MEDICO" && (
+            <FieldLabel className="sm:col-span-2 lg:col-span-1">
+              Nombre del médico
+              <input
+                className={inputClass()}
+                placeholder="Ej. JUAN PEREZ GOMEZ"
+                value={editMedicoNombre}
+                onChange={(e) => setEditMedicoNombre(e.target.value)}
+                required
+              />
+            </FieldLabel>
+          )}
+          <div className="flex items-end pb-1 sm:col-span-2 lg:col-span-1">
+            <ToggleSwitch checked={editActivo} onChange={setEditActivo} label="Estado" />
+          </div>
+        </div>
+        {editRol === "ADMIN" && (
+          <p className="rounded-xl border border-violet-100 bg-violet-50 px-3 py-2 text-sm text-violet-900">
+            El rol Admin tiene acceso completo a todos los módulos de Llamador y Digiturno.
+          </p>
         )}
-        <ToggleSwitch checked={editActivo} onChange={setEditActivo} label="Estado" />
+        {editRol === "GESTOR" && (
+          <GestorModulosPanel value={editModulos} onChange={setEditModulos} disabled={!canEditDelete} />
+        )}
         {formError && <p className="text-sm text-red-600">{formError}</p>}
       </Modal>
     </CrudSection>

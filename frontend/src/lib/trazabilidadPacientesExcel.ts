@@ -3,6 +3,7 @@ import * as XLSX from "xlsx";
 import { api } from "./api";
 import { formatDigiturnoDateTimeSecondsBogota } from "./dateBogota";
 import { formatDurationMinutesSeconds } from "./formatDuration";
+import { esAutorizacionesAtendido, etiquetaEstadoTrazabilidad } from "./trazabilidadEstado";
 import type { DigiturnoTrazabilidadPaciente } from "../types";
 
 const HEADERS = [
@@ -46,9 +47,7 @@ function letraEps(p: DigiturnoTrazabilidadPaciente): string {
 }
 
 function estadoLabel(estado: string): string {
-  if (estado === "ATENDIDO_MEDICO") return "Atendido";
-  if (estado === "PENDIENTE_MEDICO") return "Pendiente médico";
-  return estado;
+  return etiquetaEstadoTrazabilidad(estado);
 }
 
 function recepcionUsuario(p: DigiturnoTrazabilidadPaciente): string {
@@ -63,6 +62,7 @@ function horaInicioFact(p: DigiturnoTrazabilidadPaciente): string {
 }
 
 export function trazabilidadPacienteToExcelRow(p: DigiturnoTrazabilidadPaciente): Record<string, string> {
+  const autCerrado = esAutorizacionesAtendido(p.estado_trazabilidad);
   return {
     Ficha: p.ficha,
     Paciente: p.paciente_nombre?.trim() || "Sin nombre registrado",
@@ -78,10 +78,12 @@ export function trazabilidadPacienteToExcelRow(p: DigiturnoTrazabilidadPaciente)
     "Nombre Facturador": p.facturador_nombre ?? "",
     "Hora Inicio Facturación": horaInicioFact(p),
     "Hora Fin Facturación": fmtDt(p.hora_fin_facturacion),
-    "Tiempo Rec. → Fact.": fmtDur(p.demora_recepcion_facturacion_seg),
-    Médico: p.medico_nombre ?? "",
-    "Hora Llamado Médico": fmtDt(p.hora_llamado_medico),
-    "Tiempo Fact. → Médico": fmtDur(p.demora_facturacion_medico_seg),
+    "Tiempo Rec. → Fact.": autCerrado
+      ? `${fmtDur(p.demora_recepcion_facturacion_seg)} (Autorizaciones)`
+      : fmtDur(p.demora_recepcion_facturacion_seg),
+    Médico: autCerrado ? "No aplica" : (p.medico_nombre ?? ""),
+    "Hora Llamado Médico": autCerrado ? "" : fmtDt(p.hora_llamado_medico),
+    "Tiempo Fact. → Médico": autCerrado ? "No aplica" : fmtDur(p.demora_facturacion_medico_seg),
     "Tiempo Total": fmtDur(p.tiempo_total_seg),
     Estado: estadoLabel(p.estado_trazabilidad),
   };

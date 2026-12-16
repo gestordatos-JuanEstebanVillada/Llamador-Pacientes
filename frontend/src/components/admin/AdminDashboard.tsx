@@ -20,6 +20,7 @@ import { ProduccionMedicosPanel } from "./ProduccionMedicosPanel";
 import { SectionVisibilitySwitch } from "./SectionVisibilitySwitch";
 import { api } from "../../lib/api";
 import {
+  formatFechaCorta,
   formatHourLabelBogota,
   formatLongDateFromIso,
   formatTimeBogota,
@@ -130,21 +131,28 @@ function ChartFiltersBar({
 
 function KpiCard({
   title,
+  subtitle,
   value,
+  displayValue,
   icon,
 }: {
   title: string;
+  subtitle?: string;
   value: number;
+  displayValue?: string;
   icon: ReactNode;
 }) {
   return (
     <div className="rounded-xl border border-gray-100 bg-white p-5 shadow-sm">
       <div className="flex items-start justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <p className="text-sm font-medium text-gray-500">{title}</p>
-          <p className="mt-2 text-3xl font-semibold tabular-nums text-slate-800">{value}</p>
+          {subtitle ? <p className="mt-0.5 text-xs text-gray-400">{subtitle}</p> : null}
+          <p className="mt-2 text-3xl font-semibold tabular-nums text-slate-800">
+            {displayValue ?? value}
+          </p>
         </div>
-        <div className="rounded-lg bg-rose-50 p-2.5 text-rose-600">{icon}</div>
+        <div className="shrink-0 rounded-lg bg-rose-50 p-2.5 text-rose-600">{icon}</div>
       </div>
     </div>
   );
@@ -161,6 +169,9 @@ export function AdminDashboard({
   sedes: Sede[];
   salas: Sala[];
 }) {
+  const hoyColombia = todayIsoBogota();
+  const [fechaInicio, setFechaInicio] = useState(hoyColombia);
+  const [fechaFin, setFechaFin] = useState(hoyColombia);
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [kpiLoading, setKpiLoading] = useState(true);
   const [kpiError, setKpiError] = useState<string | null>(null);
@@ -185,18 +196,96 @@ export function AdminDashboard({
     setKpiLoading(true);
     setKpiError(null);
     try {
-      const data = await api.getDashboardSummary(token);
+      const data = await api.getDashboardSummary(token, {
+        fechaInicio,
+        fechaFin,
+      });
       setSummary(data);
     } catch (e) {
       setKpiError(e instanceof Error ? e.message : "Error cargando KPIs");
     } finally {
       setKpiLoading(false);
     }
-  }, [token]);
+  }, [token, fechaInicio, fechaFin]);
 
   useEffect(() => {
     void loadKpis();
   }, [loadKpis]);
+
+  const setFechaInicioSafe = (next: string) => {
+    const capped = next > hoyColombia ? hoyColombia : next;
+    setFechaInicio(capped);
+    if (capped > fechaFin) setFechaFin(capped);
+  };
+
+  const setFechaFinSafe = (next: string) => {
+    const capped = next > hoyColombia ? hoyColombia : next;
+    setFechaFin(capped);
+    if (capped < fechaInicio) setFechaInicio(capped);
+  };
+
+  const resetFiltroHoy = () => {
+    setFechaInicio(hoyColombia);
+    setFechaFin(hoyColombia);
+  };
+
+  const filtroEsHoy = fechaInicio === hoyColombia && fechaFin === hoyColombia;
+  const filtroUnSoloDia = fechaInicio === fechaFin;
+  const filtroUnDiaAnterior = filtroUnSoloDia && fechaInicio !== hoyColombia;
+
+  const kpiCard1 = useMemo(() => {
+    const hoyFmt = formatFechaCorta(hoyColombia);
+    if (filtroEsHoy) {
+      return { title: "Llamadas hoy", subtitle: hoyFmt };
+    }
+    if (filtroUnDiaAnterior) {
+      return {
+        title: `Llamadas (${formatFechaCorta(fechaInicio)})`,
+        subtitle: "Día seleccionado",
+      };
+    }
+    return {
+      title: "Llamadas en el rango",
+      subtitle: `${formatFechaCorta(fechaInicio)} → ${formatFechaCorta(fechaFin)}`,
+    };
+  }, [fechaFin, fechaInicio, filtroEsHoy, filtroUnDiaAnterior, hoyColombia]);
+
+  const kpiCard2 = useMemo(() => {
+    const hoyFmt = formatFechaCorta(hoyColombia);
+    if (filtroEsHoy) {
+      return {
+        title: "Llamadas semana",
+        subtitle: `Semana actual al ${hoyFmt}`,
+        displayValue: undefined as string | undefined,
+      };
+    }
+    if (filtroUnDiaAnterior) {
+      return {
+        title: `Llamadas semana (al ${formatFechaCorta(fechaFin)})`,
+        subtitle: "Acumulado semanal al corte",
+        displayValue: undefined,
+      };
+    }
+    const dias = summary?.dias_rango ?? 1;
+    const promedio =
+      dias > 0 ? (summary?.llamadas_rango ?? 0) / dias : 0;
+    const rounded = Math.round(promedio * 10) / 10;
+    return {
+      title: "Promedio diario (rango)",
+      subtitle: `En ${dias} día${dias === 1 ? "" : "s"} filtrados`,
+      displayValue: rounded.toLocaleString("es-CO", {
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 1,
+      }),
+    };
+  }, [
+    fechaFin,
+    filtroEsHoy,
+    filtroUnDiaAnterior,
+    hoyColombia,
+    summary?.dias_rango,
+    summary?.llamadas_rango,
+  ]);
 
   useEffect(() => {
     let cancelled = false;
@@ -277,7 +366,8 @@ export function AdminDashboard({
 
   const flujoDateLabel = formatLongDateFromIso(filtersFlujo.fecha);
   const topDateLabel = formatLongDateFromIso(filtersTop.fecha);
-  const kpiDateLabel = formatLongDateFromIso(todayIsoBogota());
+  const fechaHoyApi = summary?.fecha_hoy ?? hoyColombia;
+  const kpiDateLabel = formatLongDateFromIso(fechaHoyApi);
 
   const lineData = useMemo(() => {
     return flujoSeries
@@ -311,31 +401,75 @@ export function AdminDashboard({
 
   return (
     <div className="space-y-8">
-      <div>
-        <h2 className="text-2xl font-semibold text-slate-800">Panel de control</h2>
-        <p className="text-sm text-gray-500 mt-1">
-          KPIs al {kpiDateLabel} · hora Colombia
-        </p>
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+        <div>
+          <h2 className="text-2xl font-semibold text-slate-800">Panel de control</h2>
+          <p className="mt-1 text-sm text-gray-500">
+            KPIs · hora Colombia
+            {filtroEsHoy
+              ? ` · ${kpiDateLabel}`
+              : ` · filtro ${formatFechaCorta(fechaInicio)} → ${formatFechaCorta(fechaFin)}`}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-end gap-3 rounded-xl border border-gray-200 bg-slate-50/80 px-3 py-3">
+          <label className="text-xs font-medium text-slate-700">
+            Desde
+            <input
+              type="date"
+              className={`${selectClass} mt-1 max-w-[11rem]`}
+              value={fechaInicio}
+              max={hoyColombia}
+              onChange={(e) => setFechaInicioSafe(e.target.value)}
+            />
+          </label>
+          <label className="text-xs font-medium text-slate-700">
+            Hasta
+            <input
+              type="date"
+              className={`${selectClass} mt-1 max-w-[11rem]`}
+              value={fechaFin}
+              max={hoyColombia}
+              min={fechaInicio}
+              onChange={(e) => setFechaFinSafe(e.target.value)}
+            />
+          </label>
+          <button
+            type="button"
+            disabled={filtroEsHoy}
+            onClick={resetFiltroHoy}
+            className="rounded-lg border border-rose-200 bg-white px-3 py-2.5 text-sm font-medium text-rose-600 hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Hoy
+          </button>
+        </div>
       </div>
 
-      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <section className="relative grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {kpiLoading && summary && (
+          <div className="pointer-events-none absolute inset-0 z-10 rounded-xl bg-white/60" aria-hidden />
+        )}
         <KpiCard
-          title="Llamadas hoy"
-          value={summary.llamadas_hoy}
+          title={kpiCard1.title}
+          subtitle={kpiCard1.subtitle}
+          value={summary.llamadas_rango}
           icon={<PhoneCall className="h-5 w-5" aria-hidden />}
         />
         <KpiCard
-          title="Llamadas semana"
+          title={kpiCard2.title}
+          subtitle={kpiCard2.subtitle}
           value={summary.llamadas_semana}
+          displayValue={kpiCard2.displayValue}
           icon={<CalendarDays className="h-5 w-5" aria-hidden />}
         />
         <KpiCard
           title="Pantallas activas"
+          subtitle="Conexión en tiempo real"
           value={summary.pantallas_activas}
           icon={<Monitor className="h-5 w-5" aria-hidden />}
         />
         <KpiCard
           title="Médicos activos hoy"
+          subtitle={`Hoy · ${formatFechaCorta(fechaHoyApi)} · ${formatLongDateFromIso(fechaHoyApi)}`}
           value={summary.medicos_activos_hoy}
           icon={<Stethoscope className="h-5 w-5" aria-hidden />}
         />

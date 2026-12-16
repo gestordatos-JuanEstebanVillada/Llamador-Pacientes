@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from app.auth.deps import (
     get_current_user,
     require_admin_panel,
+    require_autorizaciones,
     require_digiturno_catalog_write,
     require_digiturno_read,
     require_facturacion,
@@ -16,7 +17,7 @@ from app.auth.deps import (
 from app.services import pantalla_service as pant_svc
 from app.schemas.common import PantallaModoUpdate, PantallaOut
 from app.database import get_db
-from app.models.entities import Usuario
+from app.models.entities import DigiturnoVentanilla, Usuario
 from app.schemas.common import MessageOut
 from app.schemas.digiturno import (
     EstadisticasDigiturnoOut,
@@ -47,6 +48,7 @@ from app.schemas.digiturno import (
     VentanillaBase,
     VentanillaUpdate,
     VentanillaOut,
+    VentanillaLlamadoAutomaticoUpdate,
     RecepcionPuestoBase,
     RecepcionPuestoUpdate,
     RecepcionPuestoOut,
@@ -54,12 +56,17 @@ from app.schemas.digiturno import (
     RecepcionOperativaOut,
     RecepcionLetrasDisponiblesOut,
 )
-from app.services.digiturno_service import TurnoActivoEnVentanillaError
+from app.services.digiturno_service import (
+    TurnoActivoEnVentanillaError,
+    TurnoReservadoOtraVentanillaError,
+)
 from app.services.audit_service import registrar_auditoria
 from app.services.digiturno_paciente_service import consultar_paciente_por_cedula
 from app.services import digiturno_service as svc
 from app.services import digiturno_recepcion_puesto as recep_svc
 from app.services.digiturno_produccion_facturacion_service import produccion_facturacion
+from app.services import digiturno_produccion_autorizaciones_service as prod_aut_svc
+from app.schemas.digiturno_produccion_aut import MiProduccionAutorizacionesOut
 from app.services import digiturno_facturacion_conexion_service as fac_conexion_svc
 from app.schemas.digiturno_produccion import ProduccionFacturacionOut
 from app.utils.timezone import today_bogota
@@ -75,7 +82,7 @@ _ORIGEN_REASIGN_FACTURACION = "facturacion"
 def _resolve_origen_reasign_destino(user: Usuario, turno_estado: str) -> str:
     if user.rol == "RECEPCION":
         return _ORIGEN_REASIGN_RECEPCION
-    if user.rol == "FACTURACION":
+    if user.rol in ("FACTURACION", "AUTORIZACIONES"):
         return _ORIGEN_REASIGN_FACTURACION
     if svc.es_estado_reasignable_desde_recepcion(turno_estado):
         return _ORIGEN_REASIGN_RECEPCION
@@ -112,10 +119,48 @@ async def _notify_cola(
     await sala_manager.send_digiturno_sala(sala_id, payload)
 
 
-async def _notify_llamado(turno) -> None:
-    payload = svc.build_llamado_ws_payload(turno)
+async def _notify_llamado(turno, db: Session) -> None:
+    payload = svc.build_llamado_ws_payload(turno, db)
     sala_id = payload.pop("sala_id")
     await sala_manager.send_to_screens(sala_id, payload)
+
+
+def _merge_ventanilla_llamado_automatico(db: Session, ventanilla_id: int, data: dict) -> dict:
+    vent = db.query(DigiturnoVentanilla).filter(DigiturnoVentanilla.id == ventanilla_id).first()
+    if vent:
+        data["llamado_automatico"] = bool(int(vent.llamado_automatico or 0))
+        data["tiempo_espera_segundos"] = int(vent.tiempo_espera_segundos or 15)
+    return data
+
+
+async def _notify_ventanilla_config(db: Session, vent: DigiturnoVentanilla) -> None:
+    from app.models.entities import Sala
+
+    sede_id = db.query(Sala.sede_id).filter(Sala.id == vent.sala_id).scalar()
+    payload = svc.ventanilla_config_ws_payload(vent, sede_id=int(sede_id) if sede_id else None)
+    await sala_manager.send_digiturno_sala(vent.sala_id, payload)
+
+
+async def _notify_ventanilla_relevada(
+    db: Session,
+    vent: DigiturnoVentanilla,
+    *,
+    user: Usuario,
+    usuario_saliente_id: int | None,
+) -> None:
+    from app.models.entities import Sala
+
+    sede_id = db.query(Sala.sede_id).filter(Sala.id == vent.sala_id).scalar()
+    payload = svc.ventanilla_relevada_ws_payload(
+        vent,
+        sede_id=int(sede_id) if sede_id else None,
+        usuario_saliente_id=usuario_saliente_id,
+        usuario_entrante_id=user.id,
+        usuario_entrante_username=user.username or "",
+        usuario_entrante_nombre=user.username,
+    )
+    await sala_manager.send_digiturno_sala(vent.sala_id, payload)
+    await _notify_cola(vent.sala_id, db=db, sede_id=int(sede_id) if sede_id else None, action="ventanilla_relevada")
 
 
 def _http_409_turno_activo(exc: TurnoActivoEnVentanillaError) -> HTTPException:
@@ -528,6 +573,7 @@ async def post_turno(
             sala_id=body.sala_id,
             letra_id=body.letra_id,
             prioridad_id=body.prioridad_id,
+            tiene_tiempo_limite=body.tiene_tiempo_limite,
             paciente_cedula=body.paciente_cedula,
             paciente_nombre=body.paciente_nombre,
             observaciones=body.observaciones,
@@ -612,13 +658,46 @@ def post_facturacion_desconectar(
     return MessageOut(message="Ventanilla liberada")
 
 
+@router.get(
+    "/facturacion/mi-produccion-autorizaciones",
+    response_model=MiProduccionAutorizacionesOut,
+)
+def get_mi_produccion_autorizaciones(
+    fecha_inicio: date | None = Query(None),
+    fecha_fin: date | None = Query(None),
+    mes_analisis: str | None = Query(None, pattern=r"^\d{4}-\d{2}$"),
+    periodo: str | None = Query(None, pattern=r"^\d{4}-\d{2}$"),
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_autorizaciones),
+):
+    if fecha_inicio and fecha_fin and fecha_fin < fecha_inicio:
+        raise HTTPException(status_code=400, detail="fecha_fin debe ser >= fecha_inicio")
+    try:
+        data = prod_aut_svc.mi_produccion_autorizaciones_personal(
+            db,
+            user.id,
+            fecha_inicio=fecha_inicio,
+            fecha_fin=fecha_fin,
+            mes_analisis=mes_analisis,
+            periodo=periodo,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    data["username"] = user.username
+    if not data.get("usuario_nombre"):
+        data["usuario_nombre"] = user.username
+    data["usuario_id"] = user.id
+    return MiProduccionAutorizacionesOut(**data)
+
+
 @router.get("/facturacion/estado-conexion", response_model=FacturacionEstadoConexionOut)
 def get_facturacion_estado_conexion(
     ventanilla_id: int = Query(..., ge=1),
     db: Session = Depends(get_db),
     user: Usuario = Depends(require_facturacion),
 ):
-    return fac_conexion_svc.consultar_estado_conexion(db, user, ventanilla_id)
+    data = fac_conexion_svc.consultar_estado_conexion(db, user, ventanilla_id)
+    return _merge_ventanilla_llamado_automatico(db, ventanilla_id, data)
 
 
 @router.post("/facturacion/estado-conexion", response_model=FacturacionEstadoConexionOut)
@@ -640,28 +719,49 @@ def post_facturacion_estado_conexion(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     db.commit()
-    return data
+    return _merge_ventanilla_llamado_automatico(db, body.ventanilla_id, data)
+
+
+@router.patch(
+    "/admin/ventanillas/{ventanilla_id}/llamado-automatico",
+    response_model=VentanillaOut,
+)
+async def patch_ventanilla_llamado_automatico(
+    ventanilla_id: int,
+    body: VentanillaLlamadoAutomaticoUpdate,
+    db: Session = Depends(get_db),
+    _: Usuario = Depends(require_digiturno_catalog_write),
+):
+    try:
+        row = svc.actualizar_llamado_automatico_ventanilla(
+            db,
+            ventanilla_id,
+            llamado_automatico=body.llamado_automatico,
+            tiempo_espera_segundos=body.tiempo_espera_segundos,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await _notify_ventanilla_config(db, row)
+    return VentanillaOut(**svc.serializar_ventanilla_admin(db, row))
 
 
 @router.post("/ventanillas/{ventanilla_id}/ocupar", response_model=VentanillaOut)
-def post_ocupar_ventanilla(
+async def post_ocupar_ventanilla(
     ventanilla_id: int,
     db: Session = Depends(get_db),
     user: Usuario = Depends(require_facturacion),
 ):
     try:
-        row = svc.ocupar_ventanilla(db, ventanilla_id, user.id)
+        row, usuario_saliente_id = svc.ocupar_ventanilla(db, ventanilla_id, user.id)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return VentanillaOut(
-        id=row.id,
-        sala_id=row.sala_id,
-        numero=row.numero,
-        descripcion=row.descripcion,
-        activo=bool(row.activo),
-        fecha_creacion=row.fecha_creacion,
-        usuario_actual_username=user.username,
-    )
+    if usuario_saliente_id is not None:
+        await _notify_ventanilla_relevada(
+            db, row, user=user, usuario_saliente_id=usuario_saliente_id
+        )
+    return VentanillaOut(**svc.serializar_ventanilla_admin(db, row, username_hint=user.username))
 
 
 @router.get("/ventanillas/{ventanilla_id}/turno-activo", response_model=TurnoOut | None)
@@ -723,14 +823,7 @@ def post_liberar_ventanilla(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
-    return VentanillaOut(
-        id=row.id,
-        sala_id=row.sala_id,
-        numero=row.numero,
-        descripcion=row.descripcion,
-        activo=bool(row.activo),
-        fecha_creacion=row.fecha_creacion,
-    )
+    return VentanillaOut(**svc.serializar_ventanilla_admin(db, row))
 
 
 @router.get("/admin/asignacion-ventanillas/resumen", response_model=AsignacionVentanillasResumenOut)
@@ -1207,6 +1300,8 @@ async def post_llamar_siguiente(
         turno = svc.llamar_siguiente(db, ventanilla_id, user.id)
     except TurnoActivoEnVentanillaError as exc:
         raise _http_409_turno_activo(exc) from exc
+    except TurnoReservadoOtraVentanillaError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except LookupError:
         raise HTTPException(
             status_code=404, detail="No hay fichas en espera en esta sala"
@@ -1216,7 +1311,7 @@ async def post_llamar_siguiente(
         if "modo desconectado" in msg.lower():
             raise HTTPException(status_code=409, detail=msg) from exc
         raise HTTPException(status_code=400, detail=msg) from exc
-    await _notify_llamado(turno)
+    await _notify_llamado(turno, db)
     await _notify_cola(turno.sala_id, sede_id=turno.sede_id)
     return _turno_out(turno)
 
@@ -1232,6 +1327,8 @@ async def post_llamar_turno(
         turno = svc.llamar_turno(db, turno_id, body.ventanilla_id, user.id)
     except TurnoActivoEnVentanillaError as exc:
         raise _http_409_turno_activo(exc) from exc
+    except TurnoReservadoOtraVentanillaError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -1239,7 +1336,7 @@ async def post_llamar_turno(
         if "modo desconectado" in msg.lower():
             raise HTTPException(status_code=409, detail=msg) from exc
         raise HTTPException(status_code=400, detail=msg) from exc
-    await _notify_llamado(turno)
+    await _notify_llamado(turno, db)
     await _notify_cola(turno.sala_id, sede_id=turno.sede_id)
     return _turno_out(turno)
 
@@ -1259,7 +1356,7 @@ async def post_rellamar_tv(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    await _notify_llamado(turno)
+    await _notify_llamado(turno, db)
     await _notify_cola(turno.sala_id, sede_id=turno.sede_id)
     return _turno_out(turno)
 
@@ -1284,10 +1381,10 @@ async def post_iniciar_atencion(
 async def post_finalizar_facturacion(
     turno_id: int,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(require_facturacion),
+    user: Usuario = Depends(require_facturacion),
 ):
     try:
-        turno = svc.finalizar_facturacion(db, turno_id)
+        turno = svc.finalizar_facturacion(db, turno_id, operador_rol=user.rol)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -1398,7 +1495,7 @@ async def patch_reasignar_ventanilla(
         detalle += f" — {body.motivo}"
     await registrar_auditoria(db, user, "DIGITURNO", "REASIGNAR_VENTANILLA", detalle)
     db.commit()
-    await _notify_llamado(turno)
+    await _notify_llamado(turno, db)
     await _notify_cola(turno.sala_id, sede_id=turno.sede_id)
     return _turno_out(turno)
 
@@ -1443,12 +1540,18 @@ def get_estadisticas(
     sede_id: int | None = Query(None),
     sala_id: int | None = Query(None),
     letra_id: int | None = Query(None),
+    area: str = Query("todos", description="todos | facturacion | autorizaciones"),
     db: Session = Depends(get_db),
     _: Usuario = Depends(require_admin_panel),
 ):
     if fecha_fin < fecha_inicio:
         raise HTTPException(status_code=400, detail="fecha_fin debe ser >= fecha_inicio")
-    data = svc.estadisticas_digiturno(db, fecha_inicio, fecha_fin, sede_id, sala_id, letra_id)
+    a = area.strip().lower()
+    if a not in ("todos", "facturacion", "autorizaciones"):
+        raise HTTPException(status_code=400, detail="area inválida")
+    data = svc.estadisticas_digiturno(
+        db, fecha_inicio, fecha_fin, sede_id, sala_id, letra_id, area=a
+    )
     return EstadisticasDigiturnoOut(**data)
 
 

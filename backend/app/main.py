@@ -5,6 +5,15 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
+from app.db_bootstrap import (
+    ensure_digiturno_prod_aut_config_table,
+    ensure_digiturno_prod_aut_letras_table,
+    ensure_digiturno_turno_doble_prioridad_schema,
+    ensure_digiturno_ficha_dia_unique_by_sede,
+    ensure_digiturno_ventanilla_llamado_automatico_schema,
+    ensure_llamador_usuarios_modulos_permitidos,
+    ensure_llamador_usuarios_rol_autorizaciones,
+)
 from app.routers import (
     admin,
     auth,
@@ -12,6 +21,8 @@ from app.routers import (
     dashboard,
     digiturno,
     digiturno_trazabilidad_admin,
+    digiturno_produccion_autorizaciones_admin,
+    digiturno_promedio_especialidad_admin,
     locations,
     medicos,
     pantallas,
@@ -35,6 +46,13 @@ async def _prune_stale_screens_loop() -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    ensure_digiturno_ficha_dia_unique_by_sede()
+    ensure_digiturno_ventanilla_llamado_automatico_schema()
+    ensure_digiturno_turno_doble_prioridad_schema()
+    ensure_llamador_usuarios_rol_autorizaciones()
+    ensure_llamador_usuarios_modulos_permitidos()
+    ensure_digiturno_prod_aut_config_table()
+    ensure_digiturno_prod_aut_letras_table()
     task = asyncio.create_task(_prune_stale_screens_loop())
     try:
         yield
@@ -68,6 +86,8 @@ app.include_router(admin.router)
 app.include_router(dashboard.router)
 app.include_router(digiturno.router)
 app.include_router(digiturno_trazabilidad_admin.router)
+app.include_router(digiturno_produccion_autorizaciones_admin.router)
+app.include_router(digiturno_promedio_especialidad_admin.router)
 app.include_router(websocket_routes.router)
 
 

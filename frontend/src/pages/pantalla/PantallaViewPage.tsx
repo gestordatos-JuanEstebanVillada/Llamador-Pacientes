@@ -16,16 +16,12 @@ import {
 import { useAuth } from "../../context/AuthContext";
 import { api } from "../../lib/api";
 import { useCallExpiry, useSalaWebSocket } from "../../hooks/useScreenWebSocket";
-import {
-  INCOMING_CALL_DEDUP_MS,
-  buildCanonicalCallKey,
-  markIncomingCallAccepted,
-  shouldIgnoreIncomingCall,
-} from "../../lib/incomingCallDedup";
+import { buildCanonicalCallKey } from "../../lib/incomingCallDedup";
 import {
   cancelPatientSpeech,
   enqueueDigiturnoChimeAsync,
   initScreenSpeechVoices,
+  logSpanishVoiceDiagnostics,
   playDingDongAsync,
   resumeAudioContext,
   sleep,
@@ -46,6 +42,7 @@ import type {
   CurrentCall,
   DigiturnoLlamadoEvent,
   ModoVisualizacion,
+  LlamadoMedicoHistorial,
   PantallaDigiturnoEstado,
   PantallaVideoConfig,
   PatientCallEvent,
@@ -83,10 +80,52 @@ type HistoryEntry = {
   registeredAtMs: number;
 };
 
+function coerceLlamadoMedicoHistorial(
+  raw: LlamadoMedicoHistorial | PatientCallEvent | Record<string, unknown>,
+): LlamadoMedicoHistorial | null {
+  const r = raw as Record<string, unknown>;
+  const paciente_nombre = String(
+    r.paciente_nombre ?? r.nombre_paciente ?? r.paciente ?? r.nombre ?? "",
+  ).trim();
+  if (!paciente_nombre) return null;
+  const consultorio_numero = String(r.consultorio_numero ?? r.consultorio ?? "").trim();
+  const call_id = Number(r.call_id ?? r.id ?? 0);
+  return {
+    call_id: Number.isFinite(call_id) ? call_id : 0,
+    paciente_nombre,
+    consultorio_numero,
+    sala_nombre: String(r.sala_nombre ?? ""),
+    sede_nombre: String(r.sede_nombre ?? ""),
+    fecha_llamada: String(r.fecha_llamada ?? r.hora_llamado ?? ""),
+    fecha_expiracion: String(r.fecha_expiracion ?? ""),
+  };
+}
+
+function historyEntriesFromLlamados(
+  items: LlamadoMedicoHistorial[],
+  salaId: number,
+): HistoryEntry[] {
+  const sorted = [...items].sort(
+    (a, b) => Date.parse(b.fecha_llamada) - Date.parse(a.fecha_llamada),
+  );
+  return sorted
+    .map((raw) => {
+      const registeredAtMs = Date.parse(raw.fecha_llamada);
+      return {
+        paciente_nombre: raw.paciente_nombre,
+        consultorio_numero: raw.consultorio_numero,
+        call_id: raw.call_id > 0 ? raw.call_id : null,
+        canonicalKey: buildCanonicalCallKey(salaId, raw.consultorio_numero, raw.paciente_nombre),
+        registeredAtMs: Number.isFinite(registeredAtMs) ? registeredAtMs : Date.now(),
+      };
+    })
+    .slice(0, WAITING_HISTORY_BUFFER);
+}
+
 const WAITING_HISTORY_DISPLAY = 3;
 const WAITING_HISTORY_BUFFER = 30;
 const SOLO_LIST_MIN_ROWS = 3;
-const SOLO_LIST_ROW_FALLBACK_PX = 40;
+const SOLO_DIGITURNO_LIST_ROW_FALLBACK_PX = 60;
 const BOGOTA_TZ = "America/Bogota";
 
 function WaitingClock({ className = "" }: { className?: string }) {
@@ -108,8 +147,9 @@ function WaitingClock({ className = "" }: { className?: string }) {
 }
 
 const TV_CARD = "rounded-2xl border border-slate-200/80 bg-white shadow-sm";
-const TV_CARD_PAD_DIGITURNO_AMBOS = "p-3 sm:p-3.5 lg:p-3.5 xl:p-4 2xl:p-5";
+const TV_CARD_PAD_DIGITURNO_AMBOS = "p-2.5 sm:p-3 lg:p-3 xl:p-3.5 2xl:p-4";
 const TV_CARD_PAD_SOLO = "p-4 sm:p-5 lg:p-5 xl:p-6 2xl:p-7";
+const TV_CARD_PAD_SOLO_DIGITURNO = "p-3 sm:p-4 lg:p-4 xl:p-4";
 const CONTENT_WIDTH = "w-full max-w-6xl xl:max-w-7xl 2xl:max-w-screen-2xl mx-auto";
 
 function PacienteLlamadoTypography({ currentCall }: { currentCall: CurrentCall }) {
@@ -227,6 +267,7 @@ function MedicoLivePanel({
   title = "Llamador pacientes",
   listContainerRef,
   dynamicFill = false,
+  largeSoloLlamadorLayout = false,
 }: {
   history: HistoryEntry[];
   currentCall: CurrentCall | null;
@@ -238,9 +279,13 @@ function MedicoLivePanel({
   title?: string;
   listContainerRef?: RefObject<HTMLDivElement>;
   dynamicFill?: boolean;
+  largeSoloLlamadorLayout?: boolean;
 }) {
-  const visible = history.slice(0, Math.min(maxVisible, WAITING_HISTORY_BUFFER));
-  const useCompact = embedded && compact;
+  const tvSoloLlamador = largeSoloLlamadorLayout && embedded;
+  const visible = tvSoloLlamador
+    ? history.slice(0, 3)
+    : history.slice(0, Math.min(maxVisible, WAITING_HISTORY_BUFFER));
+  const useCompact = embedded && compact && !tvSoloLlamador;
 
   const titleClass = useCompact
     ? "text-sm font-bold text-slate-800 sm:text-base lg:text-base xl:text-lg 2xl:text-xl"
@@ -293,7 +338,38 @@ function MedicoLivePanel({
             Sin llamados recientes en esta sesión.
           </p>
         </div>
-      ) : visible.length === 0 ? null : (
+      ) : visible.length === 0 ? null : tvSoloLlamador ? (
+        <div
+          ref={listContainerRef}
+          className="flex min-h-0 flex-1 flex-col justify-between gap-3"
+        >
+          <ul className="grid min-h-0 flex-1 grid-rows-3 gap-3">
+            {visible.map((item, idx) => (
+              <li
+                key={item.canonicalKey || `${item.paciente_nombre}-${item.consultorio_numero}-${idx}`}
+                data-call-row
+                className={`flex min-h-0 items-center justify-between gap-4 rounded-2xl px-4 py-3 sm:px-5 sm:py-3 ${
+                  idx === 0
+                    ? "border border-rose-200 bg-rose-50/80"
+                    : "border border-slate-200/80 bg-slate-50/90"
+                }`}
+              >
+                <span className="min-w-0 flex-1 text-xl font-extrabold uppercase leading-snug tracking-tight text-slate-900 line-clamp-2 sm:text-2xl lg:text-3xl xl:text-[2.1rem]">
+                  {item.paciente_nombre}
+                </span>
+                <div className="shrink-0 text-right">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-400 sm:text-sm">
+                    Consultorio
+                  </p>
+                  <p className="text-3xl font-black tabular-nums leading-none text-[#e11d48] sm:text-4xl lg:text-5xl xl:text-[3.25rem]">
+                    {item.consultorio_numero}
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
         <div
           ref={listContainerRef}
           className={`flex min-h-0 flex-1 flex-col justify-start ${listOverflow}`}
@@ -357,8 +433,10 @@ function PantallaViewInner({
   const processingRef = useRef(false);
   const processorRunIdRef = useRef(0);
   const processorChainRef = useRef<Promise<void> | null>(null);
-  const seenIdsRef = useRef<Set<string | number>>(new Set());
-  const recentCallsMapRef = useRef<Map<string, number>>(new Map());
+  /** IDs de llamada ya conocidos (hidratación / eco WS); no bloquea reordenar la lista visual. */
+  const seenCallIdsRef = useRef<Set<string | number>>(new Set());
+  /** Claves de audio `${call_id}-${fecha}` para no repetir TTS en F5 o eco WS. */
+  const spokenAudioKeysRef = useRef<Set<string>>(new Set());
   const lastSpokenCallKeyRef = useRef<string | null>(null);
   const speechSessionIdRef = useRef(0);
   const [audioNeedsUnlock, setAudioNeedsUnlock] = useState(false);
@@ -373,10 +451,11 @@ function PantallaViewInner({
 
   useEffect(() => {
     initScreenSpeechVoices();
+    void logSpanishVoiceDiagnostics();
   }, []);
 
   useEffect(() => {
-    if (visualMode === "DIGITURNO" || visualMode === "LLAMADOR") {
+    if (visualMode === "DIGITURNO") {
       setMaxSoloRows(8);
     }
   }, [visualMode]);
@@ -384,20 +463,20 @@ function PantallaViewInner({
   const ultimosDigiturnoCount = digiturnoEstado?.ultimos_llamados?.length ?? 0;
 
   const remeasureSoloRows = useCallback(() => {
-    if (visualMode !== "DIGITURNO" && visualMode !== "LLAMADOR") return;
+    if (visualMode !== "DIGITURNO") return;
     const el = soloListContainerRef.current;
     if (!el || el.clientHeight <= 0) return;
     const firstRow = el.querySelector("[data-call-row]");
     const rowHeight =
       firstRow instanceof HTMLElement && firstRow.offsetHeight > 0
         ? firstRow.offsetHeight
-        : SOLO_LIST_ROW_FALLBACK_PX;
+        : SOLO_DIGITURNO_LIST_ROW_FALLBACK_PX;
     const fittingRows = Math.max(SOLO_LIST_MIN_ROWS, Math.floor(el.clientHeight / rowHeight));
     setMaxSoloRows((prev) => (prev === fittingRows ? prev : fittingRows));
   }, [visualMode]);
 
   useEffect(() => {
-    if (visualMode !== "DIGITURNO" && visualMode !== "LLAMADOR") return;
+    if (visualMode !== "DIGITURNO") return;
 
     const schedule = () => requestAnimationFrame(() => remeasureSoloRows());
 
@@ -423,6 +502,7 @@ function PantallaViewInner({
       codigo_ficha: dturno.codigo_ficha,
       ventanilla_numero: dturno.ventanilla_numero,
       rellamado,
+      rol_llamado: dturno.rol_llamado ?? null,
     });
     if (spotlightTimerRef.current !== null) {
       window.clearTimeout(spotlightTimerRef.current);
@@ -443,40 +523,35 @@ function PantallaViewInner({
 
   const syncQueueSize = () => setQueueSize(queueRef.current.length);
 
-  const appendHistoryOnce = useCallback(
+  const upsertLlamadorHistoryHead = useCallback(
     (ev: PatientCallEvent, canonicalKey: string, registeredAtMs: number) => {
+      const fechaMs = Date.parse(ev.fecha_llamada);
+      const entry: HistoryEntry = {
+        paciente_nombre: ev.paciente_nombre,
+        consultorio_numero: ev.consultorio_numero,
+        call_id: ev.call_id > 0 ? ev.call_id : null,
+        canonicalKey,
+        registeredAtMs: Number.isFinite(fechaMs) ? fechaMs : registeredAtMs,
+      };
       setHistory((prev) => {
-        const windowStart = registeredAtMs - INCOMING_CALL_DEDUP_MS;
-        const dup = prev.some(
+        const filtered = prev.filter(
           (item) =>
-            item.canonicalKey === canonicalKey ||
-            (ev.call_id > 0 && item.call_id === ev.call_id) ||
-            (item.registeredAtMs >= windowStart &&
-              item.canonicalKey === canonicalKey),
+            item.canonicalKey !== canonicalKey &&
+            (ev.call_id <= 0 || item.call_id !== ev.call_id),
         );
-        const head = prev[0];
-        if (
-          head &&
-          (head.canonicalKey === canonicalKey ||
-            (ev.call_id > 0 && head.call_id === ev.call_id))
-        ) {
-          return prev;
-        }
-        if (dup) return prev;
-        return [
-          {
-            paciente_nombre: ev.paciente_nombre,
-            consultorio_numero: ev.consultorio_numero,
-            call_id: ev.call_id > 0 ? ev.call_id : null,
-            canonicalKey,
-            registeredAtMs,
-          },
-          ...prev,
-        ].slice(0, WAITING_HISTORY_BUFFER);
+        return [entry, ...filtered].slice(0, WAITING_HISTORY_BUFFER);
       });
     },
     [],
   );
+
+  const markCallKnownSilent = useCallback((ev: PatientCallEvent) => {
+    if (ev.call_id > 0) {
+      seenCallIdsRef.current.add(ev.call_id);
+      seenCallIdsRef.current.add(String(ev.call_id));
+    }
+    spokenAudioKeysRef.current.add(medicalCallAudioKey(ev));
+  }, []);
 
   const returnToWaiting = useCallback(() => {
     displayingCallIdRef.current = null;
@@ -578,36 +653,71 @@ function PantallaViewInner({
 
   const registerIncomingCall = useCallback(
     (raw: PatientCallEvent, fromHistorySync: boolean) => {
+      const paciente = raw.paciente_nombre?.trim();
+      if (!paciente) return;
+
       const canonicalKey = buildCanonicalCallKey(
         cfg.salaId,
         raw.consultorio_numero,
-        raw.paciente_nombre,
+        paciente,
       );
       const now = Date.now();
-      if (
-        shouldIgnoreIncomingCall(seenIdsRef.current, recentCallsMapRef.current, {
-          callId: raw.call_id,
-          canonicalKey,
-          now,
-        })
-      ) {
+
+      upsertLlamadorHistoryHead(raw, canonicalKey, now);
+
+      const historyOnly = fromHistorySync || raw.play_audio === false;
+      if (historyOnly) {
+        markCallKnownSilent(raw);
         return;
       }
 
-      markIncomingCallAccepted(seenIdsRef.current, recentCallsMapRef.current, {
-        callId: raw.call_id,
-        canonicalKey,
-        now,
-      });
+      if (raw.call_id > 0) {
+        const idKey = String(raw.call_id);
+        if (seenCallIdsRef.current.has(raw.call_id) || seenCallIdsRef.current.has(idKey)) {
+          return;
+        }
+        seenCallIdsRef.current.add(raw.call_id);
+        seenCallIdsRef.current.add(idKey);
+      }
 
-      appendHistoryOnce(raw, canonicalKey, now);
+      enqueueCall({ ...raw, play_audio: true });
+    },
+    [cfg.salaId, enqueueCall, markCallKnownSilent, upsertLlamadorHistoryHead],
+  );
 
-      const historyOnly = fromHistorySync || raw.play_audio === false;
-      if (!historyOnly) {
-        enqueueCall({ ...raw, play_audio: true });
+  const hydrateLlamadosMedicosHistorial = useCallback(
+    (
+      items: Array<LlamadoMedicoHistorial | PatientCallEvent | Record<string, unknown>>,
+      options?: { liveCallId?: number },
+    ) => {
+      const normalized = items
+        .map((raw) => coerceLlamadoMedicoHistorial(raw))
+        .filter((row): row is LlamadoMedicoHistorial => row !== null);
+      if (!normalized.length) return;
+
+      setHistory(historyEntriesFromLlamados(normalized, cfg.salaId));
+      for (const raw of normalized) {
+        const ev: PatientCallEvent = {
+          type: "patient_call",
+          call_id: raw.call_id,
+          paciente_nombre: raw.paciente_nombre,
+          consultorio_numero: raw.consultorio_numero,
+          sala_nombre: raw.sala_nombre,
+          sede_nombre: raw.sede_nombre,
+          fecha_llamada: raw.fecha_llamada,
+          fecha_expiracion: raw.fecha_expiracion,
+          play_audio: false,
+        };
+        if (raw.call_id > 0 && options?.liveCallId !== raw.call_id) {
+          seenCallIdsRef.current.add(raw.call_id);
+          seenCallIdsRef.current.add(String(raw.call_id));
+        }
+        if (options?.liveCallId !== raw.call_id) {
+          spokenAudioKeysRef.current.add(medicalCallAudioKey(ev));
+        }
       }
     },
-    [appendHistoryOnce, cfg.salaId, enqueueCall],
+    [cfg.salaId],
   );
 
   const onIdle = useCallback(() => {
@@ -616,9 +726,6 @@ function PantallaViewInner({
     processingRef.current = false;
     processorChainRef.current = null;
     queueRef.current = [];
-    seenIdsRef.current.clear();
-    recentCallsMapRef.current.clear();
-    lastSpokenCallKeyRef.current = null;
     syncQueueSize();
     returnToWaiting();
   }, [returnToWaiting]);
@@ -629,8 +736,8 @@ function PantallaViewInner({
     processingRef.current = false;
     processorChainRef.current = null;
     queueRef.current = [];
-    seenIdsRef.current.clear();
-    recentCallsMapRef.current.clear();
+    seenCallIdsRef.current.clear();
+    spokenAudioKeysRef.current.clear();
     lastSpokenCallKeyRef.current = null;
     displayingCallIdRef.current = null;
     syncQueueSize();
@@ -660,8 +767,8 @@ function PantallaViewInner({
     processingRef.current = false;
     processorChainRef.current = null;
     queueRef.current = [];
-    seenIdsRef.current.clear();
-    recentCallsMapRef.current.clear();
+    seenCallIdsRef.current.clear();
+    spokenAudioKeysRef.current.clear();
     lastSpokenCallKeyRef.current = null;
     syncQueueSize();
     if (historyDisplayTimerRef.current !== null) {
@@ -690,17 +797,22 @@ function PantallaViewInner({
     try {
       const estado = await api.digiturno.pantallaEstado(token, pantallaIdentificador);
       setDigiturnoEstado(estado);
+      if (estado.llamados_medicos?.length) {
+        hydrateLlamadosMedicosHistorial(estado.llamados_medicos);
+      }
     } catch {
       /* mantener último estado */
     }
-  }, [token, pantallaIdentificador]);
+  }, [token, pantallaIdentificador, hydrateLlamadosMedicosHistorial]);
 
   useEffect(() => {
-    if (visualMode === "LLAMADOR") return;
     void refreshDigiturnoEstado();
-    const id = window.setInterval(() => void refreshDigiturnoEstado(), 15_000);
+  }, [refreshDigiturnoEstado]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => void refreshDigiturnoEstado(), 12_000);
     return () => window.clearInterval(id);
-  }, [visualMode, refreshDigiturnoEstado]);
+  }, [refreshDigiturnoEstado]);
 
   useEffect(() => {
     void api.pantalla.getVideoConfig().then(setVideoConfig).catch(() => {});
@@ -740,6 +852,7 @@ function PantallaViewInner({
     enabled: true,
     sessionStartedAtMs: sessionOpenedAtRef.current,
     onRegisterIncomingCall: registerIncomingCall,
+    onHydrateLlamadosMedicos: hydrateLlamadosMedicosHistorial,
     onIdle,
     onAuxiliaryMessage,
     listenPatientCalls: visualMode !== "DIGITURNO",
@@ -768,12 +881,9 @@ function PantallaViewInner({
   const sidebarDigiturnoTurno =
     showDigiturnoSpotlight && hayPacienteLlamado && visualMode === "AMBOS" ? digiturnoSpotlight : null;
 
-  const videoCardClass =
-    "flex w-full items-center justify-center overflow-hidden rounded-2xl border border-slate-200/80 bg-black p-0 shadow-sm lg:col-span-6";
-
   const rightColumn =
     visualMode === "AMBOS" ? (
-      <div className="flex h-full flex-col gap-3 sm:gap-4 lg:gap-4 2xl:gap-5">
+      <div className="flex h-full min-h-0 flex-col gap-2.5 sm:gap-3 lg:gap-3 2xl:gap-3.5">
         <div className={`flex min-h-0 flex-1 flex-col overflow-hidden ${TV_CARD} ${TV_CARD_PAD_DIGITURNO_AMBOS}`}>
           <DigiturnoTvPanel
             embedded
@@ -799,12 +909,15 @@ function PantallaViewInner({
         </div>
       </div>
     ) : visualMode === "DIGITURNO" ? (
-      <div className={`flex h-full min-h-0 flex-1 flex-col overflow-hidden ${TV_CARD} ${TV_CARD_PAD_SOLO}`}>
+      <div
+        className={`flex h-full min-h-0 flex-1 flex-col overflow-hidden ${TV_CARD} ${TV_CARD_PAD_SOLO_DIGITURNO}`}
+      >
         <DigiturnoTvPanel
           embedded
           compact
           animated
           dynamicFill
+          soloDigiturnoTvLayout
           listContainerRef={soloListContainerRef}
           estado={digiturnoEstado}
           title="Digiturno · Facturación"
@@ -818,8 +931,9 @@ function PantallaViewInner({
           embedded
           compact
           dynamicFill
+          largeSoloLlamadorLayout
           listContainerRef={soloListContainerRef}
-          maxVisible={maxSoloRows}
+          maxVisible={3}
           title="Llamador pacientes"
           className="min-h-0 flex-1"
           history={history}
@@ -880,11 +994,17 @@ function PantallaViewInner({
                 ({queueSize} en cola)
               </p>
             )}
-            <div className="grid w-full grid-cols-1 items-stretch gap-4 sm:gap-5 lg:grid-cols-12 lg:gap-5 xl:gap-6 2xl:gap-8">
-              <div className={videoCardClass}>
-                <PantallaInstitutionalPlayer config={videoConfig} suspended={hayPacienteLlamado} />
+            <div className="grid w-full grid-cols-1 items-stretch gap-4 sm:gap-5 lg:grid-cols-[1.28fr_1fr] lg:gap-4 xl:grid-cols-[1.35fr_1fr] xl:gap-5 2xl:gap-6">
+              <div className="my-auto flex w-full items-center justify-center lg:my-0 lg:justify-start">
+                <div className="aspect-video w-full max-w-full overflow-hidden rounded-2xl border border-slate-200/80 shadow-sm">
+                  <PantallaInstitutionalPlayer
+                    config={videoConfig}
+                    suspended={hayPacienteLlamado}
+                    fillParent
+                  />
+                </div>
               </div>
-              <div className="flex h-full flex-col lg:col-span-6">{rightColumn}</div>
+              <div className="flex h-full min-h-0 w-full flex-col">{rightColumn}</div>
             </div>
           </div>
         </div>

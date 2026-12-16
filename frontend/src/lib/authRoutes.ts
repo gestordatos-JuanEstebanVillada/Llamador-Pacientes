@@ -1,3 +1,4 @@
+import { primeraRutaPermitidaGestor } from "./adminModules";
 import type { Rol } from "../types";
 
 /** Ruta principal del usuario según rol (con config opcional de médico/pantalla). */
@@ -10,6 +11,7 @@ export function getDefaultRouteByRole(
     case "RECEPCION":
       return "/recepcion";
     case "FACTURACION":
+    case "AUTORIZACIONES":
       return "/facturacion";
     case "MEDICO":
       return hasMedicoConfig ? "/medico/call" : "/medico/setup";
@@ -23,7 +25,11 @@ export function getDefaultRouteByRole(
   }
 }
 
-export function routeAfterLogin(rol: Rol): string {
+export function routeAfterLogin(rol: Rol, modulosPermitidos?: string[]): string {
+  if (rol === "GESTOR" && modulosPermitidos?.length) {
+    const adminRoute = primeraRutaPermitidaGestor(modulosPermitidos);
+    if (adminRoute) return adminRoute;
+  }
   return getDefaultRouteByRole(rol, false, false);
 }
 

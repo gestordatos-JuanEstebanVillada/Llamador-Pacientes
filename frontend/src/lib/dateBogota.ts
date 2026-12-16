@@ -16,12 +16,56 @@ export function startOfMonthIsoBogota(): string {
   return `${today.slice(0, 7)}-01`;
 }
 
+/** Mes actual en Bogotá (`YYYY-MM`). */
+export function mesActualColombia(): string {
+  return todayIsoBogota().slice(0, 7);
+}
+
+/** Último día calendario de `YYYY-MM` como `YYYY-MM-DD`. */
+export function ultimoDiaMesIso(yyyyMm: string): string {
+  const [y, m] = yyyyMm.split("-").map(Number);
+  if (!y || !m) return yyyyMm;
+  const lastDay = diasEnMesFromYyyyMm(yyyyMm);
+  return `${y}-${String(m).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
+}
+
+/** Cantidad de días calendario del mes `YYYY-MM` (28–31). */
+export function diasEnMesFromYyyyMm(yyyyMm: string): number {
+  const [y, m] = yyyyMm.split("-").map(Number);
+  if (!y || !m) return 31;
+  return new Date(Date.UTC(y, m, 0, 12, 0, 0)).getUTCDate();
+}
+
+/** Etiqueta legible del mes de análisis, p. ej. `Diciembre 2026`. */
+export function etiquetaMesAnalisis(yyyyMm: string): string {
+  const [y, m] = yyyyMm.split("-").map(Number);
+  if (!y || !m) return yyyyMm;
+  const noonUtc = new Date(Date.UTC(y, m - 1, 1, 12, 0, 0));
+  const raw = new Intl.DateTimeFormat("es-CO", { month: "long", year: "numeric", timeZone: BOGOTA_TZ }).format(
+    noonUtc,
+  );
+  return raw.charAt(0).toUpperCase() + raw.slice(1);
+}
+
 /** Hace ~3 meses calendario desde hoy en Bogotá (YYYY-MM-DD). */
 export function threeMonthsAgoIsoBogota(): string {
   const [y, m, d] = todayIsoBogota().split("-").map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
   dt.setUTCMonth(dt.getUTCMonth() - 3);
   return new Intl.DateTimeFormat("en-CA", { timeZone: BOGOTA_TZ }).format(dt);
+}
+
+/** Fecha corta `DD/MM/YYYY` desde YYYY-MM-DD (America/Bogota). */
+export function formatFechaCorta(isoDate: string): string {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  if (!y || !m || !d) return isoDate;
+  const noonUtc = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+  return new Intl.DateTimeFormat("es-CO", {
+    timeZone: BOGOTA_TZ,
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).format(noonUtc);
 }
 
 /** Título largo: "lunes, 26 de octubre de 2026" desde YYYY-MM-DD. */

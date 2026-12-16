@@ -77,7 +77,7 @@ export default function App() {
         <Route
           path="/facturacion"
           element={
-            <RequireAuth roles={["FACTURACION", "ADMIN"]}>
+            <RequireAuth roles={["FACTURACION", "AUTORIZACIONES", "ADMIN"]}>
               <FacturacionPage />
             </RequireAuth>
           }

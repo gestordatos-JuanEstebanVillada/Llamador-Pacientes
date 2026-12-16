@@ -138,10 +138,19 @@ export const api = {
       headers: authHeaders(token),
     }),
 
-  getDashboardSummary: (token: string) =>
-    apiFetch<import("../types").DashboardSummary>(`/api/dashboard/summary`, {
-      headers: authHeaders(token),
-    }),
+  getDashboardSummary: (
+    token: string,
+    params?: { fechaInicio?: string; fechaFin?: string },
+  ) => {
+    const qs = new URLSearchParams();
+    if (params?.fechaInicio) qs.set("fecha_inicio", params.fechaInicio);
+    if (params?.fechaFin) qs.set("fecha_fin", params.fechaFin);
+    const q = qs.toString();
+    return apiFetch<import("../types").DashboardSummary>(
+      `/api/dashboard/summary${q ? `?${q}` : ""}`,
+      { headers: authHeaders(token) },
+    );
+  },
 
   getDashboardFlujoPorHora: (
     token: string,
@@ -517,6 +526,20 @@ export const api = {
         body: JSON.stringify(body),
       }),
 
+    patchVentanillaLlamadoAutomatico: (
+      token: string,
+      ventanillaId: number,
+      body: { llamado_automatico: boolean; tiempo_espera_segundos: number },
+    ) =>
+      apiFetch<import("../types").DigiturnoVentanilla>(
+        `/api/digiturno/admin/ventanillas/${ventanillaId}/llamado-automatico`,
+        {
+          method: "PATCH",
+          headers: authHeaders(token),
+          body: JSON.stringify(body),
+        },
+      ),
+
     deleteVentanilla: (token: string, id: number) =>
       apiFetch(`/api/digiturno/ventanillas/${id}`, {
         method: "DELETE",
@@ -538,10 +561,10 @@ export const api = {
 
     listTurnosHoy: (
       token: string,
-      params?: { sedeId?: number; salaId?: number; estado?: string; busqueda?: string },
+      params: { sedeId: number; salaId?: number; estado?: string; busqueda?: string },
     ) => {
       const qs = new URLSearchParams();
-      if (params?.sedeId != null) qs.set("sede_id", String(params.sedeId));
+      qs.set("sede_id", String(params.sedeId));
       if (params?.salaId != null) qs.set("sala_id", String(params.salaId));
       if (params?.estado) qs.set("estado", params.estado);
       if (params?.busqueda) qs.set("busqueda", params.busqueda);
@@ -914,6 +937,7 @@ export const api = {
         sedeId?: number;
         salaId?: number;
         letraId?: number;
+        area?: import("../types").DigiturnoEstadisticasArea;
       },
     ) => {
       const qs = new URLSearchParams({
@@ -923,6 +947,7 @@ export const api = {
       if (params.sedeId != null) qs.set("sede_id", String(params.sedeId));
       if (params.salaId != null) qs.set("sala_id", String(params.salaId));
       if (params.letraId != null) qs.set("letra_id", String(params.letraId));
+      if (params.area && params.area !== "todos") qs.set("area", params.area);
       return apiFetch<import("../types").DigiturnoEstadisticas>(
         `/api/digiturno/estadisticas?${qs.toString()}`,
         { headers: authHeaders(token) },
@@ -1003,5 +1028,84 @@ export const api = {
         { headers: authHeaders(token), ...init },
       );
     },
+
+    produccionAutorizaciones: (
+      token: string,
+      params: { fechaInicio?: string; fechaFin?: string; mesAnalisis?: string; usuarioId?: number },
+    ) => {
+      const qs = new URLSearchParams();
+      if (params.fechaInicio) qs.set("fecha_inicio", params.fechaInicio);
+      if (params.fechaFin) qs.set("fecha_fin", params.fechaFin);
+      if (params.mesAnalisis) qs.set("mes_analisis", params.mesAnalisis);
+      if (params.usuarioId != null) qs.set("usuario_id", String(params.usuarioId));
+      const q = qs.toString();
+      return apiFetch<import("../types").ProduccionAutorizacionesResponse>(
+        `/api/admin/digiturno/produccion-autorizaciones${q ? `?${q}` : ""}`,
+        { headers: authHeaders(token) },
+      );
+    },
+
+    guardarProduccionAutParametros: (
+      token: string,
+      body: Record<string, unknown> & { anio_mes: string; reset_overrides?: boolean },
+    ) =>
+      apiFetch<{ ok: boolean }>(`/api/admin/digiturno/produccion-autorizaciones/parametros`, {
+        method: "PUT",
+        headers: { ...authHeaders(token), "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+
+    promedioEspecialidad: (
+      token: string,
+      params: {
+        fechaInicio?: string;
+        fechaFin?: string;
+        sedeId?: number;
+        especialidad?: string;
+      },
+    ) => {
+      const qs = new URLSearchParams();
+      if (params.fechaInicio) qs.set("fecha_inicio", params.fechaInicio);
+      if (params.fechaFin) qs.set("fecha_fin", params.fechaFin);
+      if (params.sedeId != null) qs.set("sede_id", String(params.sedeId));
+      if (params.especialidad?.trim()) qs.set("especialidad", params.especialidad.trim());
+      const q = qs.toString();
+      return apiFetch<import("../types").PromedioEspecialidadResponse>(
+        `/api/admin/digiturno/promedio-especialidad${q ? `?${q}` : ""}`,
+        { headers: authHeaders(token) },
+      );
+    },
+
+    guardarProduccionAutLetras: (token: string, letrasActivas: string[]) =>
+      apiFetch<{ catalogo_letras: import("../types").ProduccionAutCatalogoLetraRow[] }>(
+        `/api/admin/digiturno/produccion-autorizaciones/letras`,
+        {
+          method: "PUT",
+          headers: { ...authHeaders(token), "Content-Type": "application/json" },
+          body: JSON.stringify({ letras_activas: letrasActivas }),
+        },
+      ),
+
+    miProduccionAutorizaciones: (
+      token: string,
+      params: {
+        fechaInicio?: string;
+        fechaFin?: string;
+        mesAnalisis?: string;
+        periodo?: string;
+      },
+    ) => {
+      const qs = new URLSearchParams();
+      if (params.fechaInicio) qs.set("fecha_inicio", params.fechaInicio);
+      if (params.fechaFin) qs.set("fecha_fin", params.fechaFin);
+      if (params.mesAnalisis) qs.set("mes_analisis", params.mesAnalisis);
+      if (params.periodo) qs.set("periodo", params.periodo);
+      const q = qs.toString();
+      return apiFetch<import("../types").MiProduccionAutorizacionesResponse>(
+        `/api/digiturno/facturacion/mi-produccion-autorizaciones${q ? `?${q}` : ""}`,
+        { headers: authHeaders(token) },
+      );
+    },
+
   },
 };

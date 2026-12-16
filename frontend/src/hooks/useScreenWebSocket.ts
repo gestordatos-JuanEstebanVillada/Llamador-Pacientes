@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api } from "../lib/api";
-import type { CurrentCall, PatientCallEvent, ScreenWsMessage } from "../types";
+import type {
+  CurrentCall,
+  LlamadoMedicoHistorial,
+  PatientCallEvent,
+  ScreenWsMessage,
+} from "../types";
 
 const PING_INTERVAL_MS = 5_000;
 const PONG_TIMEOUT_MS = 3_000;
@@ -36,6 +41,10 @@ interface SalaWsOptions {
   enabled: boolean;
   sessionStartedAtMs: number;
   onRegisterIncomingCall: (event: PatientCallEvent, fromHistorySync: boolean) => void;
+  onHydrateLlamadosMedicos?: (
+    items: Array<LlamadoMedicoHistorial | PatientCallEvent>,
+    options?: { liveCallId?: number },
+  ) => void;
   onIdle: () => void;
   onAuxiliaryMessage?: (msg: ScreenWsMessage) => void;
   listenPatientCalls?: boolean;
@@ -47,6 +56,7 @@ export function useSalaWebSocket({
   enabled,
   sessionStartedAtMs,
   onRegisterIncomingCall,
+  onHydrateLlamadosMedicos,
   onIdle,
   onAuxiliaryMessage,
   listenPatientCalls = true,
@@ -68,9 +78,11 @@ export function useSalaWebSocket({
   sessionStartedAtRef.current = sessionStartedAtMs;
 
   const onRegisterRef = useRef(onRegisterIncomingCall);
+  const onHydrateRef = useRef(onHydrateLlamadosMedicos);
   const onIdleRef = useRef(onIdle);
   const onAuxRef = useRef(onAuxiliaryMessage);
   onRegisterRef.current = onRegisterIncomingCall;
+  onHydrateRef.current = onHydrateLlamadosMedicos;
   onIdleRef.current = onIdle;
   onAuxRef.current = onAuxiliaryMessage;
   const listenPatientCallsRef = useRef(listenPatientCalls);
@@ -160,7 +172,7 @@ export function useSalaWebSocket({
           const inSession = Number.isFinite(t) ? t >= sessionCutoff : true;
           const inRecent = Number.isFinite(t) ? t >= recentCutoff : true;
           if (!inSession && !inRecent) continue;
-          onRegisterRef.current(currentCallToEvent(call), false);
+          onRegisterRef.current(currentCallToEvent(call), true);
         }
       } catch {
         /* Sin API: el WS seguirá intentando */
@@ -232,11 +244,18 @@ export function useSalaWebSocket({
             return;
           }
           if (msg.type === "patient_call") {
+            if (msg.llamados_medicos?.length) {
+              const liveCallId = msg.play_audio === false ? undefined : msg.call_id;
+              onHydrateRef.current?.(msg.llamados_medicos, { liveCallId });
+            }
             if (listenPatientCallsRef.current) {
               const fromHistorySync = msg.play_audio === false;
               onRegisterRef.current(msg, fromHistorySync);
             }
           } else if (msg.type === "idle") {
+            if (msg.llamados_medicos?.length) {
+              onHydrateRef.current?.(msg.llamados_medicos);
+            }
             onIdleRef.current();
           } else if (msg.type === "ping") {
             ws.send("ping");

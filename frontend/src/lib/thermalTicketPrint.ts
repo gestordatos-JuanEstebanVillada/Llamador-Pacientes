@@ -54,9 +54,10 @@ function buildThermalTicketDocument(payload: ThermalTicketPayload): string {
   const ficha = escapeHtml(payload.fichaCodigo);
   const solicitado = escapeHtml(payload.solicitadoTexto);
   const prioridad = escapeHtml(payload.prioridadNombre);
+  const prioLong = (payload.prioridadNombre ?? "").length > 28;
   const prioridadBlock = isPrioridadGeneral(payload.prioridadNombre ?? "")
     ? ""
-    : `<p class="prio-tag">Prioridad: ${prioridad}</p>`;
+    : `<p class="prio-tag${prioLong ? " prio-tag-long" : ""}">Prioridad: ${prioridad}</p>`;
 
   return `<!DOCTYPE html>
 <html lang="es">
@@ -142,6 +143,14 @@ body {
   padding: 2px 8px;
   font-size: 11px;
   font-weight: 700;
+  max-width: 100%;
+  line-height: 1.25;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+}
+.prio-tag-long {
+  font-size: 8.5px;
+  padding: 2px 5px;
 }
 .lbl-turno {
   margin-top: 10px;

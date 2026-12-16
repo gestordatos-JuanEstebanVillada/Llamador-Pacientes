@@ -9,6 +9,7 @@ from app.utils.timezone import (
     bogota_hour_from_utc_naive,
     day_bounds_utc_naive,
     days_inclusive,
+    parse_date_range,
     range_bounds_utc_naive,
     today_bogota,
     week_start_utc_naive,
@@ -75,31 +76,57 @@ def build_llamadas_por_hora(
     ]
 
 
-def build_dashboard_summary(db: Session) -> dict:
-    today = today_bogota()
-    start_utc, end_utc = day_bounds_utc_naive(today)
-    week_start = week_start_utc_naive(today)
+def _normalize_kpi_date_range(
+    fecha_inicio: str | None,
+    fecha_fin: str | None,
+) -> tuple[date, date]:
+    hoy = today_bogota()
+    start, end = parse_date_range(fecha_inicio, fecha_fin)
+    if end > hoy:
+        end = hoy
+    if start > hoy:
+        start = hoy
+    if start > end:
+        start = end
+    return start, end
 
-    llamadas_hoy = (
+
+def build_dashboard_summary(
+    db: Session,
+    fecha_inicio: str | None = None,
+    fecha_fin: str | None = None,
+) -> dict:
+    hoy = today_bogota()
+    inicio, fin = _normalize_kpi_date_range(fecha_inicio, fecha_fin)
+
+    rango_start_utc, rango_end_utc = range_bounds_utc_naive(inicio, fin)
+    llamadas_rango = (
         db.query(func.count(Llamada.id))
-        .filter(Llamada.fecha_llamada >= start_utc, Llamada.fecha_llamada < end_utc)
+        .filter(Llamada.fecha_llamada >= rango_start_utc, Llamada.fecha_llamada < rango_end_utc)
         .scalar()
         or 0
     )
+    dias_rango = days_inclusive(inicio, fin)
+
+    week_start = week_start_utc_naive(fin)
+    _, fin_end_utc = day_bounds_utc_naive(fin)
     llamadas_semana = (
         db.query(func.count(Llamada.id))
-        .filter(Llamada.fecha_llamada >= week_start, Llamada.fecha_llamada < end_utc)
+        .filter(Llamada.fecha_llamada >= week_start, Llamada.fecha_llamada < fin_end_utc)
         .scalar()
         or 0
     )
+
     pantallas_activas = (
         db.query(func.count(Pantalla.id)).filter(Pantalla.activo == 1).scalar() or 0
     )
+
+    hoy_start_utc, hoy_end_utc = day_bounds_utc_naive(hoy)
     medicos_activos_hoy = (
         db.query(func.count(func.distinct(Llamada.medico_id)))
         .filter(
-            Llamada.fecha_llamada >= start_utc,
-            Llamada.fecha_llamada < end_utc,
+            Llamada.fecha_llamada >= hoy_start_utc,
+            Llamada.fecha_llamada < hoy_end_utc,
             Llamada.medico_id.isnot(None),
         )
         .scalar()
@@ -107,8 +134,14 @@ def build_dashboard_summary(db: Session) -> dict:
     )
 
     return {
-        "fecha_referencia": today.isoformat(),
-        "llamadas_hoy": int(llamadas_hoy),
+        "fecha_referencia": hoy.isoformat(),
+        "fecha_inicio": inicio,
+        "fecha_fin": fin,
+        "fecha_hoy": hoy,
+        "fecha_hoy_formateada": hoy.strftime("%d/%m/%Y"),
+        "llamadas_rango": int(llamadas_rango),
+        "dias_rango": int(dias_rango),
+        "llamadas_hoy": int(llamadas_rango),
         "llamadas_semana": int(llamadas_semana),
         "pantallas_activas": int(pantallas_activas),
         "medicos_activos_hoy": int(medicos_activos_hoy),

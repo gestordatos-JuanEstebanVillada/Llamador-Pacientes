@@ -22,10 +22,16 @@ import {
   ConciergeBell,
   Tv,
   UserCheck,
+  ShieldCheck,
 } from "lucide-react";
 
 import { BrandLogo } from "../BrandLogo";
 import type { AdminPanelModule } from "../../constants/storage";
+import {
+  gestorTieneModuloDigiturno,
+  gestorTieneModuloLlamador,
+  hasAdminModule,
+} from "../../lib/adminModules";
 
 export type AdminTab =
   | "dashboard"
@@ -165,6 +171,20 @@ const DIGITURNO_NAV: NavCategory[] = [
         icon: <UserCheck className="h-5 w-5 shrink-0" />,
         adminOnly: true,
       },
+      {
+        id: "produccion-autorizaciones",
+        label: "Producción Autorizaciones",
+        to: "/admin/digiturno/produccion-autorizaciones",
+        icon: <ShieldCheck className="h-5 w-5 shrink-0" />,
+        adminOnly: true,
+      },
+      {
+        id: "promedio-especialidad",
+        label: "Promedio por Especialidad",
+        to: "/admin/digiturno/promedio-especialidad",
+        icon: <Activity className="h-5 w-5 shrink-0" />,
+        adminOnly: true,
+      },
     ],
   },
   {
@@ -281,6 +301,35 @@ interface AdminSidebarProps {
   /** Punto verde en «Ocupación en vivo» cuando hay médicos conectados. */
   medicosEnVivo?: number;
   isAdmin?: boolean;
+  rol?: string | null;
+  modulosPermitidos?: string[];
+}
+
+function itemVisibleForUser(
+  item: NavItem,
+  isAdmin: boolean,
+  rol: string | null | undefined,
+  modulos: string[] | undefined,
+): boolean {
+  if (isAdmin) return true;
+  if (rol !== "GESTOR") return !item.adminOnly;
+  if (item.children?.length) {
+    const parentOk = hasAdminModule(rol, modulos, item.id);
+    const childOk = item.children.some((sub) => hasAdminModule(rol, modulos, sub.id));
+    return parentOk || childOk;
+  }
+  return hasAdminModule(rol, modulos, item.id);
+}
+
+function visibleChildren(
+  item: NavItem,
+  isAdmin: boolean,
+  rol: string | null | undefined,
+  modulos: string[] | undefined,
+): NavSubItem[] {
+  if (!item.children?.length) return [];
+  if (isAdmin) return item.children;
+  return item.children.filter((sub) => hasAdminModule(rol, modulos, sub.id));
 }
 
 function isVentanillasGestiónActive(pathname: string): boolean {
@@ -306,7 +355,11 @@ export function AdminSidebar({
   onLogout,
   medicosEnVivo = 0,
   isAdmin = false,
+  rol = null,
+  modulosPermitidos = [],
 }: AdminSidebarProps) {
+  const showLlamadorTab = isAdmin || gestorTieneModuloLlamador(rol, modulosPermitidos);
+  const showDigiturnoTab = isAdmin || gestorTieneModuloDigiturno(rol, modulosPermitidos);
   const [isCollapsed, setIsCollapsed] = useState(false);
   const location = useLocation();
   const nav = adminModule === "digiturno" ? DIGITURNO_NAV : LLAMADOR_NAV;
@@ -364,39 +417,43 @@ export function AdminSidebar({
         </button>
       </div>
 
-      {!isCollapsed && (
+      {!isCollapsed && (showLlamadorTab || showDigiturnoTab) && (
         <div className="shrink-0 border-b border-gray-100 px-3 py-3">
           <div
             className="flex rounded-xl border border-gray-200 bg-slate-50 p-1 text-xs font-medium"
             role="tablist"
             aria-label="Módulo administrativo"
           >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={adminModule === "llamador"}
-              onClick={() => onModuleChange("llamador")}
-              className={`flex-1 rounded-lg px-2 py-2 transition-colors ${
-                adminModule === "llamador"
-                  ? "bg-white text-rose-600 shadow-sm"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              Llamador
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={adminModule === "digiturno"}
-              onClick={() => onModuleChange("digiturno")}
-              className={`flex-1 rounded-lg px-2 py-2 transition-colors ${
-                adminModule === "digiturno"
-                  ? "bg-white text-rose-600 shadow-sm"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              Digiturno
-            </button>
+            {showLlamadorTab && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={adminModule === "llamador"}
+                onClick={() => onModuleChange("llamador")}
+                className={`flex-1 rounded-lg px-2 py-2 transition-colors ${
+                  adminModule === "llamador"
+                    ? "bg-white text-rose-600 shadow-sm"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                Llamador
+              </button>
+            )}
+            {showDigiturnoTab && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={adminModule === "digiturno"}
+                onClick={() => onModuleChange("digiturno")}
+                className={`flex-1 rounded-lg px-2 py-2 transition-colors ${
+                  adminModule === "digiturno"
+                    ? "bg-white text-rose-600 shadow-sm"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                Digiturno
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -406,7 +463,12 @@ export function AdminSidebar({
           adminModule === "digiturno" ? "space-y-0" : "space-y-4"
         }`}
       >
-        {nav.map((category, categoryIndex) => (
+        {nav.map((category, categoryIndex) => {
+          const visibleItems = category.items.filter((item) =>
+            itemVisibleForUser(item, isAdmin, rol, modulosPermitidos),
+          );
+          if (visibleItems.length === 0) return null;
+          return (
           <div
             key={category.title}
             className={adminModule === "digiturno" ? `${categoryIndex === 0 ? "mt-2" : "mt-5"}` : undefined}
@@ -419,9 +481,9 @@ export function AdminSidebar({
               {category.title}
             </p>
             <ul className="space-y-0.5">
-              {category.items.map((item) => {
-                if (item.adminOnly && !isAdmin) return null;
-                const hasChildren = Boolean(item.children?.length) && !isCollapsed;
+              {visibleItems.map((item) => {
+                const subItems = visibleChildren(item, isAdmin, rol, modulosPermitidos);
+                const hasChildren = subItems.length > 0 && !isCollapsed;
                 const ventanillasSection = item.id === "ventanillas" && hasChildren;
                 const recepcionAdminSection = item.id === "recepcion-admin" && hasChildren;
                 const trazabilidadSection = item.id === "trazabilidad" && hasChildren;
@@ -483,7 +545,7 @@ export function AdminSidebar({
                       </button>
                       {sectionOpen && (
                         <ul className="relative mt-0.5 space-y-0.5 border-l border-slate-200 ml-5 pl-2">
-                          {item.children!.map((sub) => {
+                          {subItems.map((sub) => {
                             const subActive =
                               sub.to === VENTANILLAS_BASE
                                 ? isVentanillasGestiónActive(location.pathname)
@@ -554,7 +616,8 @@ export function AdminSidebar({
               })}
             </ul>
           </div>
-        ))}
+        );
+        })}
       </nav>
 
       <div className="mt-auto shrink-0 border-t border-gray-200 p-2">

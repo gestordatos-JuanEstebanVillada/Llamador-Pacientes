@@ -8,7 +8,11 @@ from app.auth.security import decode_access_token
 from app.config import get_settings
 from app.database import SessionLocal
 from app.models.entities import Sala, Usuario
-from app.services.call_service import call_to_ws_payload, get_current_call_for_sala
+from app.services.call_service import (
+    call_to_ws_payload,
+    get_current_call_for_sala,
+    obtener_ultimos_llamados_medicos_sala_ws,
+)
 from app.websocket.admin_presence_manager import admin_presence_manager
 from app.websocket.manager import sala_manager
 from app.websocket.ws_utils import ClientDisconnected, ws_is_connected, ws_safe_send
@@ -47,7 +51,14 @@ def _authenticate_medico_token(token: str, db: Session) -> Usuario | None:
 
 def _authenticate_digiturno_operativo_token(token: str, db: Session) -> Usuario | None:
     user = _user_from_ws_token(token, db)
-    if not user or user.rol not in ("FACTURACION", "RECEPCION", "ADMIN", "GESTOR", "PANTALLA"):
+    if not user or user.rol not in (
+        "FACTURACION",
+        "AUTORIZACIONES",
+        "RECEPCION",
+        "ADMIN",
+        "GESTOR",
+        "PANTALLA",
+    ):
         return None
     return user
 
@@ -89,10 +100,16 @@ async def sala_websocket(
             return
 
         sede_id = sala.sede_id
+        llamados_medicos = obtener_ultimos_llamados_medicos_sala_ws(db, sala_id, limit=30)
         current = get_current_call_for_sala(db, sala_id)
-        current_payload = (
-            {**call_to_ws_payload(current), "play_audio": False} if current else {"type": "idle"}
-        )
+        if current:
+            current_payload = {
+                **call_to_ws_payload(current),
+                "play_audio": False,
+                "llamados_medicos": llamados_medicos,
+            }
+        else:
+            current_payload = {"type": "idle", "llamados_medicos": llamados_medicos}
     finally:
         db.close()
 

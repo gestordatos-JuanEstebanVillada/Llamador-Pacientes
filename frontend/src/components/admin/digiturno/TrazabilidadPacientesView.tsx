@@ -11,6 +11,16 @@ import { trazabilidadPacienteMatchesSearch } from "../../../lib/searchText";
 import type { DigiturnoTrazabilidadPaciente } from "../../../types";
 import type { TrazabilidadOutletContext as Ctx } from "./TrazabilidadDigiturnoLayout";
 import { downloadTrazabilidadPacientesListExcel } from "../../../lib/trazabilidadPacientesExcel";
+import {
+  esAtendidoTrazabilidad,
+  esAutorizacionesAtendido,
+  esRolAtencionAutorizaciones,
+  filaCoincideAreaFiltro,
+  rolAtencionFila,
+  TRAZABILIDAD_ATENDIDO_MEDICO,
+  TRAZABILIDAD_PENDIENTE_MEDICO,
+  type TrazabilidadAreaFiltro,
+} from "../../../lib/trazabilidadEstado";
 import { AdminLoader } from "../AdminLoader";
 import { CustomSelect } from "../../ui/CustomSelect";
 import { TrazabilidadPacienteDetalleModal } from "./TrazabilidadPacienteDetalleModal";
@@ -20,6 +30,76 @@ const ESTADO_OPCIONES = [
   { value: "ATENDIDO_MEDICO", label: "Atendido" },
   { value: "PENDIENTE_MEDICO", label: "Pendiente médico" },
 ] as const;
+
+const AREA_OPCIONES: { value: TrazabilidadAreaFiltro; label: string }[] = [
+  { value: "TODOS", label: "Todos" },
+  { value: "FACTURACION", label: "Facturación" },
+  { value: "AUTORIZACIONES", label: "Autorizaciones" },
+];
+
+function aplicarFiltrosTrazabilidadPacientes(
+  rows: DigiturnoTrazabilidadPaciente[],
+  opts: {
+    medicoFiltro: number | "";
+    estadoFiltro: (typeof ESTADO_OPCIONES)[number]["value"];
+    areaFiltro: TrazabilidadAreaFiltro;
+    searchQuery: string;
+  },
+): DigiturnoTrazabilidadPaciente[] {
+  let out = rows;
+  if (opts.medicoFiltro !== "") {
+    out = out.filter((r) => r.medico_id === opts.medicoFiltro);
+  }
+  if (opts.estadoFiltro === TRAZABILIDAD_ATENDIDO_MEDICO) {
+    out = out.filter((r) => esAtendidoTrazabilidad(r.estado_trazabilidad));
+  } else if (opts.estadoFiltro === TRAZABILIDAD_PENDIENTE_MEDICO) {
+    out = out.filter((r) => r.estado_trazabilidad === TRAZABILIDAD_PENDIENTE_MEDICO);
+  }
+  if (opts.areaFiltro !== "TODOS") {
+    out = out.filter((r) => filaCoincideAreaFiltro(r, opts.areaFiltro));
+  }
+  const term = opts.searchQuery.trim();
+  if (!term) return out;
+  return out.filter((row) =>
+    trazabilidadPacienteMatchesSearch(row as unknown as Record<string, unknown>, term),
+  );
+}
+
+function SegmentPills<T extends string>({
+  label,
+  options,
+  value,
+  onChange,
+  getButtonLabel,
+}: {
+  label: string;
+  options: { value: T; label: string }[];
+  value: T;
+  onChange: (v: T) => void;
+  getButtonLabel?: (op: { value: T; label: string }) => string;
+}) {
+  return (
+    <div className="min-w-0 flex-1">
+      <p className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">{label}</p>
+      <div className="flex rounded-xl border border-slate-200 bg-slate-50/80 p-0.5" role="group" aria-label={label}>
+        {options.map((op) => (
+          <button
+            key={op.value}
+            type="button"
+            onClick={() => onChange(op.value)}
+            className={`min-w-0 flex-1 truncate rounded-lg px-2 py-2 text-xs font-semibold transition-colors sm:text-sm ${
+              value === op.value
+                ? "bg-white text-rose-700 shadow-sm ring-1 ring-slate-200/80"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            {getButtonLabel ? getButtonLabel(op) : op.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 const PAGE_SIZES = [25, 50, 100] as const;
 
@@ -36,8 +116,17 @@ function DemoraRecFact({ sec }: { sec: number | null }) {
   );
 }
 
-function DemoraFactMed({ sec, pendiente }: { sec: number | null; pendiente: boolean }) {
-  if (pendiente || sec == null) return <span className="text-slate-400">—</span>;
+function DemoraFactMed({
+  sec,
+  pendiente,
+  noAplica,
+}: {
+  sec: number | null;
+  pendiente: boolean;
+  noAplica?: boolean;
+}) {
+  if (noAplica) return <span className="text-slate-400">No aplica</span>;
+  if (pendiente || sec == null) return <span className="text-slate-400">Pendiente</span>;
   return (
     <span className="inline-flex items-center whitespace-nowrap rounded-md bg-rose-50 px-2 py-0.5 text-xs font-semibold text-rose-700">
       {formatDurationSeconds(sec)}
@@ -46,7 +135,14 @@ function DemoraFactMed({ sec, pendiente }: { sec: number | null; pendiente: bool
 }
 
 function EstadoBadge({ estado }: { estado: string }) {
-  if (estado === "ATENDIDO_MEDICO") {
+  if (esAutorizacionesAtendido(estado)) {
+    return (
+      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-800">
+        Atendido (Autorizaciones)
+      </span>
+    );
+  }
+  if (estado === TRAZABILIDAD_ATENDIDO_MEDICO) {
     return (
       <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">Atendido</span>
     );
@@ -63,6 +159,7 @@ export function TrazabilidadPacientesView() {
   const [pageSize, setPageSize] = useState(25);
   const [loading, setLoading] = useState(false);
   const [estadoFiltro, setEstadoFiltro] = useState<(typeof ESTADO_OPCIONES)[number]["value"]>("TODOS");
+  const [areaFiltro, setAreaFiltro] = useState<TrazabilidadAreaFiltro>("TODOS");
   const [medicoFiltro, setMedicoFiltro] = useState<number | "">("");
   const [searchQuery, setSearchQuery] = useState("");
   const [modalTurnoId, setModalTurnoId] = useState<number | null>(null);
@@ -73,7 +170,7 @@ export function TrazabilidadPacientesView() {
 
   useEffect(() => {
     setPage(1);
-  }, [fechaInicio, fechaFin, sedeId, estadoFiltro, medicoFiltro, pageSize, refreshNonce]);
+  }, [fechaInicio, fechaFin, sedeId, estadoFiltro, areaFiltro, medicoFiltro, pageSize, refreshNonce]);
 
   const medicoOptions = useMemo(() => {
     const byId = new Map<number, string>();
@@ -136,19 +233,34 @@ export function TrazabilidadPacientesView() {
     return () => ac.abort();
   }, [token, filtrosCarga, refreshNonce, refreshForce]);
 
-  const registrosFiltrados = useMemo(() => {
-    let rows = allPacientes;
-    if (medicoFiltro !== "") {
-      rows = rows.filter((r) => r.medico_id === medicoFiltro);
+  const filtroComun = useMemo(
+    () => ({ medicoFiltro, estadoFiltro, searchQuery }),
+    [medicoFiltro, estadoFiltro, searchQuery],
+  );
+
+  const conteosArea = useMemo(() => {
+    const base = aplicarFiltrosTrazabilidadPacientes(allPacientes, {
+      ...filtroComun,
+      areaFiltro: "TODOS",
+    });
+    let facturacion = 0;
+    let autorizaciones = 0;
+    for (const p of base) {
+      const rol = rolAtencionFila(p);
+      if (rol === "FACTURACION") facturacion += 1;
+      else if (rol === "AUTORIZACIONES") autorizaciones += 1;
     }
-    if (estadoFiltro !== "TODOS") {
-      rows = rows.filter((r) => r.estado_trazabilidad === estadoFiltro);
-    }
-    if (!searchQuery.trim()) return rows;
-    return rows.filter((row) =>
-      trazabilidadPacienteMatchesSearch(row as unknown as Record<string, unknown>, searchQuery),
-    );
-  }, [allPacientes, medicoFiltro, estadoFiltro, searchQuery]);
+    return { todos: base.length, facturacion, autorizaciones };
+  }, [allPacientes, filtroComun]);
+
+  const registrosFiltrados = useMemo(
+    () =>
+      aplicarFiltrosTrazabilidadPacientes(allPacientes, {
+        ...filtroComun,
+        areaFiltro,
+      }),
+    [allPacientes, filtroComun, areaFiltro],
+  );
 
   const total = registrosFiltrados.length;
   const totalPages = Math.max(1, Math.ceil(total / pageSize) || 1);
@@ -207,7 +319,7 @@ export function TrazabilidadPacientesView() {
         }
       })();
     },
-    [token, filtrosCarga, medicoFiltro, estadoFiltro, allPacientes],
+    [token, filtrosCarga, medicoFiltro, estadoFiltro, areaFiltro, allPacientes],
   );
 
   const exportarExcel = useCallback(() => {
@@ -243,8 +355,8 @@ export function TrazabilidadPacientesView() {
       </div>
 
       <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
-        <div className="grid grid-cols-1 items-center gap-3 md:grid-cols-12">
-          <div className="md:col-span-4">
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="min-w-[220px] flex-1">
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
@@ -273,35 +385,20 @@ export function TrazabilidadPacientesView() {
               )}
             </div>
           </div>
-          <div className="md:col-span-4">
+          <div className="w-full min-w-[200px] sm:w-auto sm:min-w-[220px]">
             <CustomSelect
               value={medicoFiltro}
               placeholder="Todos los médicos"
               searchable
               disabled={loading && medicoOptions.length === 0}
               options={medicoSelectOptions}
-              onChange={(v) => setMedicoFiltro(v === "" ? "" : Number(v))}
+              onChange={(v) => {
+                setMedicoFiltro(v === "" ? "" : Number(v));
+                setPage(1);
+              }}
             />
           </div>
-          <div className="md:col-span-3">
-            <div className="flex rounded-xl border border-slate-200 bg-slate-50/80 p-0.5" role="group" aria-label="Estado">
-              {ESTADO_OPCIONES.map((op) => (
-                <button
-                  key={op.value}
-                  type="button"
-                  onClick={() => setEstadoFiltro(op.value)}
-                  className={`min-w-0 flex-1 truncate rounded-lg px-2 py-2 text-xs font-semibold transition-colors sm:text-sm ${
-                    estadoFiltro === op.value
-                      ? "bg-white text-rose-700 shadow-sm ring-1 ring-slate-200/80"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  {op.label}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="md:col-span-1">
+          <div className="w-[7.5rem] shrink-0">
             <CustomSelect
               size="sm"
               value={pageSize}
@@ -310,17 +407,42 @@ export function TrazabilidadPacientesView() {
               aria-label="Filas por página"
             />
           </div>
-        </div>
-        <div className="mt-3 flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-3">
           <button
             type="button"
             disabled={exporting || loading}
             onClick={exportarExcel}
-            className="inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
+            className="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 text-sm font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
           >
             <FileSpreadsheet className="h-4 w-4" aria-hidden />
             {exporting ? "Exportando…" : "Exportar Excel"}
           </button>
+        </div>
+        <div className="mt-3 flex flex-col gap-3 border-t border-slate-100 pt-3 lg:flex-row">
+          <SegmentPills
+            label="Área en ventanilla"
+            options={AREA_OPCIONES}
+            value={areaFiltro}
+            onChange={(v) => {
+              setAreaFiltro(v);
+              setPage(1);
+            }}
+            getButtonLabel={(op) => {
+              if (op.value === "TODOS") return "Todos";
+              if (op.value === "FACTURACION") {
+                return `Facturación (${conteosArea.facturacion.toLocaleString("es-CO")})`;
+              }
+              return `Autorizaciones (${conteosArea.autorizaciones.toLocaleString("es-CO")})`;
+            }}
+          />
+          <SegmentPills
+            label="Estado"
+            options={[...ESTADO_OPCIONES]}
+            value={estadoFiltro}
+            onChange={(v) => {
+              setEstadoFiltro(v);
+              setPage(1);
+            }}
+          />
         </div>
       </div>
 
@@ -353,7 +475,11 @@ export function TrazabilidadPacientesView() {
               </tr>
             ) : (
               pacientes.map((p) => {
-                const pendienteMed = p.estado_trazabilidad === "PENDIENTE_MEDICO";
+                const esAutAtendido = esAutorizacionesAtendido(p.estado_trazabilidad);
+                const pendienteMed = p.estado_trazabilidad === TRAZABILIDAD_PENDIENTE_MEDICO;
+                const finRecCol = esAutAtendido
+                  ? p.hora_fin_facturacion
+                  : p.hora_facturacion;
                 return (
                   <tr key={p.turno_id} className="text-slate-700 align-top">
                     <td className="px-3 py-3 font-bold text-rose-600">{p.ficha}</td>
@@ -375,24 +501,41 @@ export function TrazabilidadPacientesView() {
                     <td className="px-3 py-3 tabular-nums whitespace-nowrap">{p.cedula}</td>
                     <td className="px-3 py-3">
                       <div className="text-xs font-medium whitespace-nowrap text-slate-700">
-                        {fmtHora(p.hora_recepcion)} → {p.hora_facturacion ? fmtHora(p.hora_facturacion) : "Pendiente"}
+                        {fmtHora(p.hora_recepcion)} → {finRecCol ? fmtHora(finRecCol) : "Pendiente"}
                       </div>
-                      <div className="mt-1">
+                      <div className="mt-1 flex flex-wrap items-center gap-1">
                         <DemoraRecFact sec={p.demora_recepcion_facturacion_seg} />
+                        {esAutAtendido || esRolAtencionAutorizaciones(p.rol_atencion) ? (
+                          <span className="text-[10px] font-semibold uppercase tracking-wide text-indigo-600">
+                            Autorizaciones
+                          </span>
+                        ) : null}
                       </div>
                     </td>
-                    <td className="px-3 py-3">{p.medico_nombre ?? "—"}</td>
                     <td className="px-3 py-3">
-                      <div className="text-xs font-medium whitespace-nowrap text-slate-700">
-                        {p.hora_facturacion ? fmtHora(p.hora_facturacion) : "—"} →{" "}
-                        {p.hora_llamado_medico ? fmtHora(p.hora_llamado_medico) : "Pendiente"}
-                      </div>
-                      <div className="mt-1">
-                        <DemoraFactMed sec={p.demora_facturacion_medico_seg} pendiente={pendienteMed} />
-                      </div>
+                      {esAutAtendido ? (
+                        <span className="text-slate-400">No aplica</span>
+                      ) : (
+                        (p.medico_nombre ?? "—")
+                      )}
+                    </td>
+                    <td className="px-3 py-3">
+                      {esAutAtendido ? (
+                        <span className="text-xs text-slate-400">No aplica</span>
+                      ) : (
+                        <>
+                          <div className="text-xs font-medium whitespace-nowrap text-slate-700">
+                            {p.hora_facturacion ? fmtHora(p.hora_facturacion) : "—"} →{" "}
+                            {p.hora_llamado_medico ? fmtHora(p.hora_llamado_medico) : "Pendiente"}
+                          </div>
+                          <div className="mt-1">
+                            <DemoraFactMed sec={p.demora_facturacion_medico_seg} pendiente={pendienteMed} />
+                          </div>
+                        </>
+                      )}
                     </td>
                     <td className="whitespace-nowrap px-3 py-3 font-bold text-slate-900">
-                      {formatDurationSeconds(p.tiempo_total_seg)}
+                      {p.tiempo_total_seg != null ? formatDurationSeconds(p.tiempo_total_seg) : "—"}
                     </td>
                     <td className="px-3 py-3">
                       <EstadoBadge estado={p.estado_trazabilidad} />

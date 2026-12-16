@@ -4,7 +4,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
-from app.auth.deps import require_admin
+from app.auth.deps import require_admin_panel
 from app.database import get_db
 from app.models.entities import Usuario
 from app.schemas.digiturno_trazabilidad import (
@@ -39,7 +39,7 @@ def get_trazabilidad_resumen(
     sede_id: int | None = Query(None, ge=1),
     refresh: bool = Query(False, description="Invalidar caché de 30s y recargar"),
     db: Session = Depends(get_db),
-    _: Usuario = Depends(require_admin),
+    _: Usuario = Depends(require_admin_panel),
 ):
     ini, fin = _parse_fechas(fecha_inicio, fecha_fin)
     try:
@@ -62,7 +62,7 @@ def get_trazabilidad_pacientes_por_cedula(
     estado: str = Query("TODOS"),
     refresh: bool = Query(False),
     db: Session = Depends(get_db),
-    _: Usuario = Depends(require_admin),
+    _: Usuario = Depends(require_admin_panel),
 ):
     ini, fin = _parse_fechas(fecha_inicio, fecha_fin)
     est = estado.upper()
@@ -102,7 +102,7 @@ def get_trazabilidad_pacientes(
     refresh: bool = Query(False),
     lista_completa: bool = Query(False, description="Devuelve todo el período desde caché"),
     db: Session = Depends(get_db),
-    _: Usuario = Depends(require_admin),
+    _: Usuario = Depends(require_admin_panel),
 ):
     ini, fin = _parse_fechas(fecha_inicio, fecha_fin)
     est = estado.upper()

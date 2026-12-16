@@ -22,12 +22,17 @@ import {
   downloadProduccionFacturadorIndividualExcel,
   type ProduccionExcelFiltros,
 } from "../../../lib/produccionFacturacionExcel";
-import { buildVisiblePages } from "../../../lib/pagination";
 import type { ProduccionFacturacionFacturadorRow, ProduccionFacturacionUbicacionRow } from "../../../types";
+import {
+  ProduccionTablaPaginationBar,
+  slicePaginated,
+} from "./ProduccionTablaPaginationBar";
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend);
 
-const PAGE_SIZE = 10;
+const PAGE_SIZE_SEDE_VENTANILLA = 5;
+const PAGE_SIZE_DESCONEXIONES = 5;
+const PAGE_SIZE_TURNOS_DETALLE = 10;
 
 function formatPeriodoBadge(filtros: ProduccionExcelFiltros): string {
   const fmt = (iso: string) => {
@@ -67,30 +72,34 @@ export function ProduccionFacturadorDetalleModal({
   open,
   row,
   excelFiltros,
+  variant = "facturacion",
   onClose,
 }: {
   open: boolean;
   row: ProduccionFacturacionFacturadorRow | null;
   excelFiltros: ProduccionExcelFiltros;
+  variant?: "facturacion" | "autorizaciones";
   onClose: () => void;
 }) {
-  const [page, setPage] = useState(1);
+  const esAutorizaciones = variant === "autorizaciones";
+  const labelCerrados = esAutorizaciones ? "Autorizados" : "Facturados";
+  const tituloModal = esAutorizaciones ? "Detalle del autorizador" : "Detalle del facturador";
+  const [pageTurnosDetalle, setPageTurnosDetalle] = useState(1);
   const [ubicOpen, setUbicOpen] = useState(false);
-  const [ubicPage, setUbicPage] = useState(1);
+  const [pageSedeVentanilla, setPageSedeVentanilla] = useState(1);
   const [pausasOpen, setPausasOpen] = useState(false);
-  const [pausasPage, setPausasPage] = useState(1);
+  const [pageDesconexiones, setPageDesconexiones] = useState(1);
   const [horaOpen, setHoraOpen] = useState(false);
 
   useEffect(() => {
-    if (open) {
-      setPage(1);
-      setUbicOpen(false);
-      setUbicPage(1);
-      setPausasOpen(false);
-      setPausasPage(1);
-      setHoraOpen(false);
-    }
-  }, [open, row?.usuario_id]);
+    if (!open) return;
+    setPageTurnosDetalle(1);
+    setPageSedeVentanilla(1);
+    setPageDesconexiones(1);
+    setUbicOpen(false);
+    setPausasOpen(false);
+    setHoraOpen(false);
+  }, [open, row?.usuario_id, excelFiltros.fechaInicio, excelFiltros.fechaFin]);
 
   useEffect(() => {
     if (!open) return;
@@ -114,14 +123,9 @@ export function ProduccionFacturadorDetalleModal({
   const ubicaciones = row?.ubicaciones ?? [];
   const pausas = row?.desconexiones_detalle ?? [];
 
-  const totalPages = Math.max(1, Math.ceil(turnos.length / PAGE_SIZE));
-  const slice = turnos.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
-
-  const ubicTotalPages = Math.max(1, Math.ceil(ubicaciones.length / PAGE_SIZE));
-  const ubicSlice = ubicaciones.slice((ubicPage - 1) * PAGE_SIZE, ubicPage * PAGE_SIZE);
-
-  const pausasTotalPages = Math.max(1, Math.ceil(pausas.length / PAGE_SIZE));
-  const pausasSlice = pausas.slice((pausasPage - 1) * PAGE_SIZE, pausasPage * PAGE_SIZE);
+  const turnosSlice = slicePaginated(turnos, pageTurnosDetalle, PAGE_SIZE_TURNOS_DETALLE);
+  const ubicSlice = slicePaginated(ubicaciones, pageSedeVentanilla, PAGE_SIZE_SEDE_VENTANILLA);
+  const pausasSlice = slicePaginated(pausas, pageDesconexiones, PAGE_SIZE_DESCONEXIONES);
 
   const chartData = useMemo(() => {
     if (!row) return null;
@@ -137,13 +141,13 @@ export function ProduccionFacturadorDetalleModal({
           backgroundColor: "rgba(225, 29, 72, 0.75)",
         },
         {
-          label: "Facturados",
+          label: labelCerrados,
           data: dist.map((h) => h.facturados),
           backgroundColor: "rgba(16, 185, 129, 0.75)",
         },
       ],
     };
-  }, [row]);
+  }, [row, labelCerrados]);
 
   if (!open || !row) return null;
 
@@ -157,7 +161,7 @@ export function ProduccionFacturadorDetalleModal({
       <div className="flex max-h-[min(92vh,880px)] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
         <div className="flex items-start justify-between border-b border-slate-100 px-5 py-4">
           <div>
-            <h2 className="text-lg font-semibold text-slate-900">Detalle del facturador</h2>
+            <h2 className="text-lg font-semibold text-slate-900">{tituloModal}</h2>
             <p className="mt-0.5 text-base font-semibold text-slate-800">
               {row.nombre_completo}{" "}
               <span className="text-sm font-medium text-slate-500">@{row.username}</span>
@@ -174,7 +178,7 @@ export function ProduccionFacturadorDetalleModal({
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Metric label="Total llamados" value={String(row.total_llamados)} sub={`${row.rellamados} rellamados`} />
-            <Metric label="Facturados" value={String(row.facturados)} sub={`${row.tasa_efectividad_pct}% efectividad`} />
+            <Metric label={labelCerrados} value={String(row.facturados)} sub={`${row.tasa_efectividad_pct}% efectividad`} />
             <Metric label="Prom. atención" value={row.tiempo_promedio_atencion_texto ?? "—"} sub={`Ritmo ${row.ritmo_pacientes_hora} pac/h`} />
             <Metric
               label="Jornada (COL)"
@@ -203,7 +207,7 @@ export function ProduccionFacturadorDetalleModal({
                       <th className="py-1 pr-2">Sala / Piso</th>
                       <th className="py-1 pr-2">Ventanilla</th>
                       <th className="py-1 pr-2">Llamados</th>
-                      <th className="py-1 pr-2">Facturados</th>
+                      <th className="py-1 pr-2">{labelCerrados}</th>
                       <th className="py-1 pr-2">No pres.</th>
                       <th className="py-1">Tiempo productivo</th>
                     </tr>
@@ -235,11 +239,13 @@ export function ProduccionFacturadorDetalleModal({
                   </tbody>
                 </table>
               </div>
-              <SectionPagination
-                page={ubicPage}
-                totalPages={ubicTotalPages}
-                onPageChange={setUbicPage}
+              <ProduccionTablaPaginationBar
+                total={ubicaciones.length}
+                page={pageSedeVentanilla}
+                pageSize={PAGE_SIZE_SEDE_VENTANILLA}
+                onPageChange={setPageSedeVentanilla}
                 ariaLabel="Paginación actividad sede y ventanilla"
+                className="mt-0 border-t-0 pt-3"
               />
             </DetalleAccordion>
           )}
@@ -288,11 +294,13 @@ export function ProduccionFacturadorDetalleModal({
                   </tbody>
                 </table>
               </div>
-              <SectionPagination
-                page={pausasPage}
-                totalPages={pausasTotalPages}
-                onPageChange={setPausasPage}
+              <ProduccionTablaPaginationBar
+                total={pausas.length}
+                page={pageDesconexiones}
+                pageSize={PAGE_SIZE_DESCONEXIONES}
+                onPageChange={setPageDesconexiones}
                 ariaLabel="Paginación pausas"
+                className="mt-0 border-t-0 pt-3"
               />
             </DetalleAccordion>
           )}
@@ -330,14 +338,14 @@ export function ProduccionFacturadorDetalleModal({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {slice.length === 0 ? (
+                {turnosSlice.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="px-3 py-6 text-center text-slate-500">
                       Sin turnos en el período
                     </td>
                   </tr>
                 ) : (
-                  slice.map((t) => (
+                  turnosSlice.map((t) => (
                     <tr key={t.turno_id}>
                       <td className="px-3 py-2 font-semibold text-rose-600">{t.ficha}</td>
                       <td className="px-3 py-2">{t.paciente_nombre?.trim() || "—"}</td>
@@ -355,17 +363,15 @@ export function ProduccionFacturadorDetalleModal({
                 )}
               </tbody>
             </table>
-          </div>
-
-          {totalPages > 1 && (
-            <SectionPagination
-              page={page}
-              totalPages={totalPages}
-              onPageChange={setPage}
-              ariaLabel="Paginación turnos"
-              useVisiblePages
+            <ProduccionTablaPaginationBar
+              total={turnos.length}
+              page={pageTurnosDetalle}
+              pageSize={PAGE_SIZE_TURNOS_DETALLE}
+              onPageChange={setPageTurnosDetalle}
+              ariaLabel="Paginación turnos gestionados"
+              className="border-t border-slate-200 px-3 pb-1 pt-3"
             />
-          )}
+          </div>
         </div>
 
         <div className="flex flex-col-reverse gap-2 border-t border-slate-100 bg-slate-50 px-5 py-4 sm:flex-row sm:justify-end">
@@ -376,14 +382,16 @@ export function ProduccionFacturadorDetalleModal({
           >
             Cerrar
           </button>
-          <button
-            type="button"
-            onClick={() => downloadProduccionFacturadorIndividualExcel(row, excelFiltros)}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700"
-          >
-            <FileSpreadsheet className="h-4 w-4" />
-            Descargar Excel de {row.nombre_completo.split(" ")[0]} (.xlsx)
-          </button>
+          {!esAutorizaciones && (
+            <button
+              type="button"
+              onClick={() => downloadProduccionFacturadorIndividualExcel(row, excelFiltros)}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700"
+            >
+              <FileSpreadsheet className="h-4 w-4" />
+              Descargar Excel de {row.nombre_completo.split(" ")[0]} (.xlsx)
+            </button>
+          )}
         </div>
       </div>
     </div>,
@@ -437,69 +445,6 @@ function DetalleAccordion({
       </button>
       {open && <div className="border-t border-slate-100/80 px-4 pb-4 pt-3">{children}</div>}
     </div>
-  );
-}
-
-function SectionPagination({
-  page,
-  totalPages,
-  onPageChange,
-  ariaLabel,
-  useVisiblePages = false,
-}: {
-  page: number;
-  totalPages: number;
-  onPageChange: (p: number) => void;
-  ariaLabel: string;
-  useVisiblePages?: boolean;
-}) {
-  const visiblePages = useMemo(() => buildVisiblePages(page, totalPages), [page, totalPages]);
-  if (totalPages <= 1) return null;
-
-  return (
-    <nav className="mt-3 flex flex-wrap items-center justify-between gap-2" aria-label={ariaLabel}>
-      <span className="text-xs text-slate-500">
-        {page} / {totalPages} · 10 / pág.
-      </span>
-      <div className="flex flex-wrap items-center gap-1">
-        <button
-          type="button"
-          disabled={page <= 1}
-          onClick={() => onPageChange(page - 1)}
-          className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 disabled:opacity-40"
-        >
-          Anterior
-        </button>
-        {useVisiblePages
-          ? visiblePages.map((p, i) =>
-              p === "ellipsis" ? (
-                <span key={`e-${i}`} className="px-1 text-slate-400">
-                  …
-                </span>
-              ) : (
-                <button
-                  key={p}
-                  type="button"
-                  onClick={() => onPageChange(p)}
-                  className={`min-w-[2rem] rounded-lg px-2 py-1 text-sm font-semibold ${
-                    p === page ? "bg-rose-600 text-white" : "border border-slate-200 text-slate-700"
-                  }`}
-                >
-                  {p}
-                </button>
-              ),
-            )
-          : null}
-        <button
-          type="button"
-          disabled={page >= totalPages}
-          onClick={() => onPageChange(page + 1)}
-          className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 disabled:opacity-40"
-        >
-          Siguiente
-        </button>
-      </div>
-    </nav>
   );
 }
 

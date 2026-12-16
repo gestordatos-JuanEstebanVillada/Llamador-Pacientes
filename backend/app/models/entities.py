@@ -83,6 +83,9 @@ class Usuario(Base):
     medico_id: Mapped[int | None] = mapped_column("MEDICO_ID", ForeignKey("LLAMADOR_MEDICOS.ID"))
     activo: Mapped[int] = mapped_column("ACTIVO", Integer, default=1)
     fecha_creacion: Mapped[datetime] = mapped_column("FECHA_CREACION", DateTime)
+    modulos_permitidos: Mapped[str | None] = mapped_column(
+        "MODULOS_PERMITIDOS", String(4000), nullable=True, default="[]"
+    )
 
 
 class Auditoria(Base):
@@ -156,6 +159,8 @@ class DigiturnoVentanilla(Base):
         "USUARIO_ACTUAL_ID", ForeignKey("LLAMADOR_USUARIOS.ID")
     )
     activo: Mapped[int] = mapped_column("ACTIVO", Integer, default=1)
+    llamado_automatico: Mapped[int] = mapped_column("LLAMADO_AUTOMATICO", Integer, default=0)
+    tiempo_espera_segundos: Mapped[int] = mapped_column("TIEMPO_ESPERA_SEGUNDOS", Integer, default=15)
     fecha_creacion: Mapped[datetime] = mapped_column("FECHA_CREACION", DateTime)
 
     sala: Mapped["Sala"] = relationship()
@@ -223,6 +228,8 @@ class DigiturnoTurno(Base):
     fecha_finalizacion: Mapped[datetime | None] = mapped_column("FECHA_FINALIZACION", DateTime)
     fecha_expiracion_tv: Mapped[datetime | None] = mapped_column("FECHA_EXPIRACION_TV", DateTime)
     observaciones: Mapped[str | None] = mapped_column("OBSERVACIONES", String(1000))
+    tiene_tiempo_limite: Mapped[int] = mapped_column("TIENE_TIEMPO_LIMITE", Integer, default=0)
+    prioridad_etiqueta: Mapped[str | None] = mapped_column("PRIORIDAD_ETIQUETA", String(120))
 
     letra: Mapped["DigiturnoLetraAtencion"] = relationship()
     prioridad: Mapped["DigiturnoPrioridad"] = relationship()

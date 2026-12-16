@@ -303,13 +303,27 @@ def parse_desconexiones_auditoria(
     return intervalos, by_user
 
 
-def load_desconexiones_rango(db: Session, start_ts: datetime, end_ts: datetime) -> list[dict[str, Any]]:
-    sql = """
+def load_desconexiones_rango(
+    db: Session,
+    start_ts: datetime,
+    end_ts: datetime,
+    *,
+    rol_operador: str | None = None,
+) -> list[dict[str, Any]]:
+    """Pausas/desconexiones de staff en ventanilla. rol_operador: FACTURACION | AUTORIZACIONES | None (ambos)."""
+    rol_sql = "UPPER(TRIM(u.ROL)) IN ('FACTURACION', 'AUTORIZACIONES')"
+    if rol_operador:
+        r = rol_operador.strip().upper()
+        if r == "FACTURACION":
+            rol_sql = "UPPER(TRIM(u.ROL)) = 'FACTURACION'"
+        elif r == "AUTORIZACIONES":
+            rol_sql = "UPPER(TRIM(u.ROL)) = 'AUTORIZACIONES'"
+    sql = f"""
     SELECT a.ID AS id, a.USUARIO_ID AS usuario_id, a.ACCION AS accion,
            a.DETALLES AS detalles, a.FECHA AS fecha
     FROM LLAMADOR_AUDITORIA a
     INNER JOIN LLAMADOR_USUARIOS u ON u.ID = a.USUARIO_ID
-    WHERE UPPER(TRIM(u.ROL)) = 'FACTURACION'
+    WHERE {rol_sql}
       AND a.MODULO = :modulo
       AND a.ACCION IN (:inicio, :fin)
       AND a.FECHA >= :start_ts AND a.FECHA <= :end_ts

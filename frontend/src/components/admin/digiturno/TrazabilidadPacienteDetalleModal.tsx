@@ -5,6 +5,16 @@ import { Clock, Download, FileSpreadsheet, MapPin, Stethoscope, User, X } from "
 import { formatDigiturnoDateTimeSecondsBogota } from "../../../lib/dateBogota";
 import { formatDurationMinutesSeconds } from "../../../lib/formatDuration";
 import { downloadTrazabilidadPacienteModalExcel } from "../../../lib/trazabilidadPacientesExcel";
+import {
+  esAutorizacionesAtendido,
+  TRAZABILIDAD_ATENDIDO_MEDICO,
+  TRAZABILIDAD_PENDIENTE_MEDICO,
+} from "../../../lib/trazabilidadEstado";
+import {
+  esRolAutorizaciones,
+  etiquetaAtencionOperador,
+  tituloAtencionVentanilla,
+} from "../../../lib/ventanillaRol";
 import type { DigiturnoTrazabilidadPaciente } from "../../../types";
 
 function fmtDt(iso: string | null | undefined): string {
@@ -12,7 +22,14 @@ function fmtDt(iso: string | null | undefined): string {
 }
 
 function EstadoBadgeModal({ estado }: { estado: string }) {
-  if (estado === "ATENDIDO_MEDICO") {
+  if (esAutorizacionesAtendido(estado)) {
+    return (
+      <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
+        Atendido (Autorizaciones)
+      </span>
+    );
+  }
+  if (estado === TRAZABILIDAD_ATENDIDO_MEDICO) {
     return (
       <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
         Atendido
@@ -122,20 +139,23 @@ export function TrazabilidadPacienteDetalleModal({
 
   const displayNombre = p.paciente_nombre?.trim() || "Paciente sin nombre registrado";
   const tiempoTotalSeg = p.tiempo_total_seg;
-  const pendienteMed = p.estado_trazabilidad === "PENDIENTE_MEDICO";
+  const cicloAutorizaciones = esAutorizacionesAtendido(p.estado_trazabilidad);
+  const pendienteMed = p.estado_trazabilidad === TRAZABILIDAD_PENDIENTE_MEDICO;
   const letraEps = [p.letra?.trim(), p.eps_nombre?.trim()].filter(Boolean).join(" · ") || "—";
 
   const medicoBadges: string[] = [];
-  if (pendienteMed) {
-    medicoBadges.push("En espera de llamado médico");
-  } else {
-    if (p.demora_facturacion_medico_seg != null) {
-      medicoBadges.push(
-        `Espera desde facturación: ${formatDurationMinutesSeconds(p.demora_facturacion_medico_seg)}`,
-      );
-    }
-    if (tiempoTotalSeg != null) {
-      medicoBadges.push(`Tiempo total: ${formatDurationMinutesSeconds(tiempoTotalSeg)}`);
+  if (!cicloAutorizaciones) {
+    if (pendienteMed) {
+      medicoBadges.push("En espera de llamado médico");
+    } else {
+      if (p.demora_facturacion_medico_seg != null) {
+        medicoBadges.push(
+          `Espera desde facturación: ${formatDurationMinutesSeconds(p.demora_facturacion_medico_seg)}`,
+        );
+      }
+      if (tiempoTotalSeg != null) {
+        medicoBadges.push(`Tiempo total: ${formatDurationMinutesSeconds(tiempoTotalSeg)}`);
+      }
     }
   }
 
@@ -151,35 +171,47 @@ export function TrazabilidadPacienteDetalleModal({
       detail: `${p.sede_nombre}${p.sala_nombre ? ` · ${p.sala_nombre}` : ""} · ${letraEps}${p.prioridad_nombre ? ` · ${p.prioridad_nombre}` : ""}`,
       badges:
         p.demora_recepcion_facturacion_seg != null
-          ? [`Espera facturación: ${formatDurationMinutesSeconds(p.demora_recepcion_facturacion_seg)}`]
+          ? [
+              cicloAutorizaciones
+                ? `Rec. → Autorizaciones: ${formatDurationMinutesSeconds(p.demora_recepcion_facturacion_seg)}`
+                : `Espera facturación: ${formatDurationMinutesSeconds(p.demora_recepcion_facturacion_seg)}`,
+            ]
           : [],
     },
     {
-      title: "Llamado y Atención en Facturación",
+      title: tituloAtencionVentanilla(p.facturador_rol),
       time: fmtDt(p.hora_facturacion ?? p.hora_inicio_facturacion),
       detail: [
         p.ventanilla_nombre ?? "Ventanilla no registrada",
-        `Facturado por: ${facturadorLabel(p)}`,
+        `${etiquetaAtencionOperador(p.facturador_rol, facturadorLabel(p))}`,
         p.hora_fin_facturacion ? `Fin: ${fmtDt(p.hora_fin_facturacion)}` : null,
       ]
         .filter(Boolean)
         .join(" · "),
-      badges:
-        p.tiempo_atencion_facturacion_seg != null
-          ? [`Duración: ${formatDurationMinutesSeconds(p.tiempo_atencion_facturacion_seg)}`]
-          : [],
+      badges: [
+        ...(p.tiempo_atencion_facturacion_seg != null
+          ? [`Duración atención: ${formatDurationMinutesSeconds(p.tiempo_atencion_facturacion_seg)}`]
+          : []),
+        ...(cicloAutorizaciones && tiempoTotalSeg != null
+          ? [`Tiempo total: ${formatDurationMinutesSeconds(tiempoTotalSeg)}`]
+          : []),
+      ],
     },
-    {
-      title: "Llamado y Atención Médica",
-      time: p.hora_llamado_medico ? fmtDt(p.hora_llamado_medico) : "Pendiente de llamado",
-      detail: [
-        p.medico_nombre ? `Médico: ${p.medico_nombre}` : "Médico no asignado",
-        p.consultorio_nombre ? `Consultorio ${p.consultorio_nombre}` : null,
-      ]
-        .filter(Boolean)
-        .join(" · "),
-      badges: medicoBadges,
-    },
+    ...(!cicloAutorizaciones
+      ? [
+          {
+            title: "Llamado y Atención Médica",
+            time: p.hora_llamado_medico ? fmtDt(p.hora_llamado_medico) : "Pendiente de llamado",
+            detail: [
+              p.medico_nombre ? `Médico: ${p.medico_nombre}` : "Médico no asignado",
+              p.consultorio_nombre ? `Consultorio ${p.consultorio_nombre}` : null,
+            ]
+              .filter(Boolean)
+              .join(" · "),
+            badges: medicoBadges,
+          },
+        ]
+      : []),
   ];
 
   return createPortal(
@@ -276,11 +308,13 @@ export function TrazabilidadPacienteDetalleModal({
             <article className="rounded-xl border border-rose-200 bg-rose-50/40 p-3 ring-1 ring-rose-100">
               <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-rose-800">
                 <User className="h-3.5 w-3.5" />
-                Facturación
+                {esRolAutorizaciones(p.facturador_rol) ? "Autorizaciones" : "Facturación"}
               </h3>
               <dl className="mt-2 space-y-1 text-sm text-slate-800">
                 <div>
-                  <dt className="text-xs text-rose-700/80">Facturado por</dt>
+                  <dt className="text-xs text-rose-700/80">
+                    {esRolAutorizaciones(p.facturador_rol) ? "Atendido por" : "Facturado por"}
+                  </dt>
                   <dd className="font-semibold">{facturadorLabel(p)}</dd>
                 </div>
                 <div>
@@ -301,33 +335,35 @@ export function TrazabilidadPacienteDetalleModal({
               </dl>
             </article>
 
-            <article className="rounded-xl border border-slate-200 bg-white p-3">
-              <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">
-                <Stethoscope className="h-3.5 w-3.5" />
-                Atención Médica
-              </h3>
-              <dl className="mt-2 space-y-1 text-sm text-slate-700">
-                <div>
-                  <dt className="text-xs text-slate-500">Médico</dt>
-                  <dd className="font-medium">{p.medico_nombre ?? "—"}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-slate-500">Consultorio</dt>
-                  <dd>{p.consultorio_nombre ? `Consultorio ${p.consultorio_nombre}` : "—"}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-slate-500">Llamado</dt>
-                  <dd>
-                    {p.hora_llamado_medico ? fmtDt(p.hora_llamado_medico) : "Pendiente"}
-                    {!pendienteMed && p.demora_facturacion_medico_seg != null && (
-                      <span className="ml-1 text-xs text-slate-500">
-                        (espera {formatDurationMinutesSeconds(p.demora_facturacion_medico_seg)})
-                      </span>
-                    )}
-                  </dd>
-                </div>
-              </dl>
-            </article>
+            {!cicloAutorizaciones ? (
+              <article className="rounded-xl border border-slate-200 bg-white p-3">
+                <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">
+                  <Stethoscope className="h-3.5 w-3.5" />
+                  Atención Médica
+                </h3>
+                <dl className="mt-2 space-y-1 text-sm text-slate-700">
+                  <div>
+                    <dt className="text-xs text-slate-500">Médico</dt>
+                    <dd className="font-medium">{p.medico_nombre ?? "—"}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-slate-500">Consultorio</dt>
+                    <dd>{p.consultorio_nombre ? `Consultorio ${p.consultorio_nombre}` : "—"}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-slate-500">Llamado</dt>
+                    <dd>
+                      {p.hora_llamado_medico ? fmtDt(p.hora_llamado_medico) : "Pendiente"}
+                      {!pendienteMed && p.demora_facturacion_medico_seg != null && (
+                        <span className="ml-1 text-xs text-slate-500">
+                          (espera {formatDurationMinutesSeconds(p.demora_facturacion_medico_seg)})
+                        </span>
+                      )}
+                    </dd>
+                  </div>
+                </dl>
+              </article>
+            ) : null}
 
             <article className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3">
               <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-emerald-800">
@@ -340,7 +376,9 @@ export function TrazabilidadPacienteDetalleModal({
                   : formatDurationMinutesSeconds(tiempoTotalSeg)}
               </p>
               <p className="mt-1 text-xs text-emerald-800/80">
-                Desde emisión de ficha hasta llamado médico
+                {cicloAutorizaciones
+                  ? "Desde recepción hasta cierre en Autorizaciones"
+                  : "Desde emisión de ficha hasta llamado médico"}
               </p>
             </article>
           </div>

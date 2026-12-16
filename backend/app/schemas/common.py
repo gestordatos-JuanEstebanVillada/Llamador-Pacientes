@@ -111,21 +111,27 @@ class MedicoOut(MedicoBase):
 class UsuarioCreate(BaseModel):
     username: str = Field(..., min_length=3, max_length=100)
     password: str = Field(..., min_length=6, max_length=128)
-    rol: str = Field(..., pattern="^(ADMIN|GESTOR|MEDICO|PANTALLA|RECEPCION|FACTURACION)$")
+    rol: str = Field(
+        ...,
+        pattern="^(ADMIN|GESTOR|MEDICO|PANTALLA|RECEPCION|FACTURACION|AUTORIZACIONES)$",
+    )
     medico_id: int | None = None
     medico_nombre: str | None = None
     activo: bool = True
+    modulos_permitidos: list[str] | None = None
 
 
 class UsuarioUpdate(BaseModel):
     username: str | None = Field(None, min_length=3, max_length=100)
     password: str | None = Field(None, min_length=6, max_length=128)
     rol: str | None = Field(
-        None, pattern="^(ADMIN|GESTOR|MEDICO|PANTALLA|RECEPCION|FACTURACION)$"
+        None,
+        pattern="^(ADMIN|GESTOR|MEDICO|PANTALLA|RECEPCION|FACTURACION|AUTORIZACIONES)$",
     )
     medico_id: int | None = None
     medico_nombre: str | None = None
     activo: bool | None = None
+    modulos_permitidos: list[str] | None = None
 
 
 class UsuarioOut(BaseModel):
@@ -136,6 +142,7 @@ class UsuarioOut(BaseModel):
     activo: bool
     medico_nombre: str | None = None
     idemed: str | None = None
+    modulos_permitidos: list[str] = []
 
     model_config = {"from_attributes": True}
 
@@ -158,6 +165,7 @@ class TokenResponse(BaseModel):
     username: str
     medico_id: int | None = None
     medico_nombre: str | None = None
+    modulos_permitidos: list[str] = []
 
 
 class CallCreate(BaseModel):
@@ -174,6 +182,18 @@ class CurrentCallOut(BaseModel):
     fecha_llamada: datetime
     fecha_expiracion: datetime
     ttl_seconds: int
+
+
+class LlamadoMedicoHistorialOut(BaseModel):
+    """Últimos llamados médicos del día para hidratar pantalla / historial."""
+
+    call_id: int
+    paciente_nombre: str
+    consultorio_numero: str
+    sala_nombre: str
+    sede_nombre: str
+    fecha_llamada: datetime
+    fecha_expiracion: datetime
 
 
 class DashboardMetrics(BaseModel):
@@ -198,6 +218,12 @@ class TopDoctorPoint(BaseModel):
 
 class DashboardSummaryOut(BaseModel):
     fecha_referencia: date
+    fecha_inicio: date
+    fecha_fin: date
+    fecha_hoy: date
+    fecha_hoy_formateada: str
+    llamadas_rango: int
+    dias_rango: int
     llamadas_hoy: int
     llamadas_semana: int
     pantallas_activas: int

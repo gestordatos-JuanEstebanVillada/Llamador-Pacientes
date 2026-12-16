@@ -31,6 +31,7 @@ import type {
 import { AdminLoader } from "../AdminLoader";
 import { CustomSelect } from "../../ui/CustomSelect";
 import { ProduccionFacturadorDetalleModal } from "./ProduccionFacturadorDetalleModal";
+import { ProduccionTablaPaginationBar } from "./ProduccionTablaPaginationBar";
 
 ChartJS.register(CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend);
 
@@ -117,19 +118,9 @@ export function ProduccionFacturacionView({ token, sedes, salas }: { token: stri
   const totalPages = Math.max(1, Math.ceil(facturadores.length / TABLE_PAGE));
   const safePage = Math.min(page, totalPages);
   const tableRows = facturadores.slice((safePage - 1) * TABLE_PAGE, safePage * TABLE_PAGE);
-  const tableRangeStart = facturadores.length === 0 ? 0 : (safePage - 1) * TABLE_PAGE + 1;
-  const tableRangeEnd = Math.min(safePage * TABLE_PAGE, facturadores.length);
 
   const facturadoresGrafico = facturadores;
-  const volumenChartWidth = Math.max(520, facturadoresGrafico.length * 92);
-  const tiempoChartRows = useMemo(
-    () =>
-      facturadoresGrafico.filter(
-        (f) => f.tiempo_total_productivo_seg > 0 || f.tiempo_total_desconexion_seg > 0,
-      ),
-    [facturadoresGrafico],
-  );
-  const tiempoChartHeight = Math.max(250, tiempoChartRows.length * 46);
+  const volumenChartScrollMinWidth = Math.max(520, facturadoresGrafico.length * 92);
 
   const kpis = useMemo(() => {
     if (!data) return null;
@@ -186,29 +177,6 @@ export function ProduccionFacturacionView({ token, sedes, salas }: { token: stri
       ],
     };
   }, [facturadoresGrafico]);
-
-  const tiempoChart = useMemo(() => {
-    if (!tiempoChartRows.length) return null;
-    return {
-      labels: tiempoChartRows.map((f) => f.username),
-      datasets: [
-        {
-          label: "Tiempo productivo en ventanilla (min)",
-          data: tiempoChartRows.map((f) => Math.round((f.tiempo_total_productivo_seg / 60) * 10) / 10),
-          backgroundColor: "#10B981",
-          barThickness: 14,
-          maxBarThickness: 18,
-        },
-        {
-          label: "Tiempo desconectado / pausas (min)",
-          data: tiempoChartRows.map((f) => Math.round((f.tiempo_total_desconexion_seg / 60) * 10) / 10),
-          backgroundColor: "#F59E0B",
-          barThickness: 14,
-          maxBarThickness: 18,
-        },
-      ],
-    };
-  }, [tiempoChartRows]);
 
   if (loading && !data) {
     return <AdminLoader mensaje="Cargando producción de facturación..." />;
@@ -345,8 +313,8 @@ export function ProduccionFacturacionView({ token, sedes, salas }: { token: stri
         </div>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div className="grid w-full grid-cols-1 gap-4">
+        <div className="w-full rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <h3 className="text-sm font-semibold text-slate-800">Volumen de gestión por facturador</h3>
             {facturadoresGrafico.length > 8 && (
@@ -357,53 +325,16 @@ export function ProduccionFacturacionView({ token, sedes, salas }: { token: stri
           </div>
           {volumenChart ? (
             <div className="mt-3 w-full overflow-x-auto pb-2">
-              <div style={{ width: volumenChartWidth, height: 270 }}>
+              <div
+                className="h-[320px] w-full"
+                style={{ minWidth: `max(100%, ${volumenChartScrollMinWidth}px)` }}
+              >
                 <Bar
                   data={volumenChart}
                   options={{
                     responsive: true,
                     maintainAspectRatio: false,
                     plugins: { legend: { position: "top" } },
-                  }}
-                />
-              </div>
-            </div>
-          ) : (
-            <p className="py-12 text-center text-sm text-slate-500">Sin datos para graficar</p>
-          )}
-        </div>
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <h3 className="text-sm font-semibold text-slate-800">
-            Tiempo productivo vs desconectado por facturador (min)
-          </h3>
-          {tiempoChart ? (
-            <div className="mt-3 max-h-[290px] overflow-y-auto pr-1">
-              <div style={{ height: tiempoChartHeight, width: "100%" }}>
-                <Bar
-                  data={tiempoChart}
-                  options={{
-                    indexAxis: "y",
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    plugins: {
-                      legend: { position: "top" },
-                      tooltip: {
-                        callbacks: {
-                          afterBody: (items) => {
-                            const label = items[0]?.label;
-                            const f = label ? conDatosRow(facturadoresGrafico, label) : undefined;
-                            if (!f) return [];
-                            return [
-                              f.tiempo_promedio_atencion_texto
-                                ? `Prom. atención: ${f.tiempo_promedio_atencion_texto}`
-                                : "",
-                              `Ritmo: ${f.ritmo_pacientes_hora} pac/hora`,
-                            ].filter(Boolean);
-                          },
-                        },
-                      },
-                    },
-                    scales: { x: { stacked: true }, y: { stacked: true } },
                   }}
                 />
               </div>
@@ -514,34 +445,15 @@ export function ProduccionFacturacionView({ token, sedes, salas }: { token: stri
         </table>
       </div>
 
-      {facturadores.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-1 py-3 text-xs text-slate-500">
-          <p>
-            Mostrando {tableRangeStart}–{tableRangeEnd} de {facturadores.length} facturadores
-          </p>
-          <nav className="flex items-center gap-2" aria-label="Paginación facturadores">
-            <button
-              type="button"
-              disabled={safePage <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-            >
-              Anterior
-            </button>
-            <span className="min-w-[2.75rem] text-center text-xs font-semibold tabular-nums text-slate-700">
-              {safePage} / {totalPages}
-            </span>
-            <button
-              type="button"
-              disabled={safePage >= totalPages}
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-            >
-              Siguiente
-            </button>
-          </nav>
-        </div>
-      )}
+      <ProduccionTablaPaginationBar
+        total={facturadores.length}
+        page={safePage}
+        pageSize={TABLE_PAGE}
+        onPageChange={setPage}
+        ariaLabel="Paginación facturadores"
+        itemLabel="facturadores"
+        className="border-t border-slate-100 px-3 py-3"
+      />
 
       <ProduccionFacturadorDetalleModal
         open={modalRow != null}
@@ -551,10 +463,6 @@ export function ProduccionFacturacionView({ token, sedes, salas }: { token: stri
       />
     </div>
   );
-}
-
-function conDatosRow(facturadores: ProduccionFacturacionFacturadorRow[], username: string) {
-  return facturadores.find((f) => f.username === username);
 }
 
 function ventanillaLabel(u: ProduccionFacturacionUbicacionRow): string {

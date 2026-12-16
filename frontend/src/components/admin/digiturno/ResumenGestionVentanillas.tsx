@@ -18,6 +18,35 @@ import {
 } from "lucide-react";
 
 import type { DigiturnoVentanilla, Sala, Sede } from "../../../types";
+import { formatLlamadoAutomaticoPill } from "../../../lib/formatLlamadoAutomaticoLabel";
+
+function SwitchAutoCompact({
+  checked,
+  onChange,
+  ventanillaId,
+}: {
+  checked: boolean;
+  ventanillaId: number;
+  onChange: (next: boolean) => void;
+}) {
+  const id = `vent-auto-${ventanillaId}`;
+  return (
+    <label htmlFor={id} className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 select-none">
+      <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Auto</span>
+      <span className="relative inline-flex h-5 w-9">
+        <input
+          id={id}
+          type="checkbox"
+          className="peer sr-only"
+          checked={checked}
+          onChange={(e) => onChange(e.target.checked)}
+        />
+        <span className="absolute inset-0 rounded-full bg-gray-200 transition peer-checked:bg-rose-600" />
+        <span className="absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow transition peer-checked:translate-x-4" />
+      </span>
+    </label>
+  );
+}
 
 function Kpi({
   label,
@@ -46,7 +75,41 @@ function Kpi({
 }
 
 function ventanillaOcupada(v: DigiturnoVentanilla): boolean {
-  return Boolean(v.usuario_actual_username?.trim());
+  if (v.ocupada === true) return true;
+  if (v.ocupada === false) return false;
+  return Boolean((v.username ?? v.usuario_actual_username ?? v.usuario_nombre)?.trim());
+}
+
+function etiquetaFacturador(v: DigiturnoVentanilla): string {
+  const login = (v.username ?? v.usuario_actual_username ?? "").trim();
+  const nombre = (v.usuario_nombre ?? login).trim();
+  if (!nombre && !login) return "";
+  if (!login || nombre.toLowerCase() === login.toLowerCase()) {
+    return login ? `@${login}` : nombre;
+  }
+  return `${nombre} (@${login})`;
+}
+
+function badgeConexionVentanilla(v: DigiturnoVentanilla) {
+  const ocup = ventanillaOcupada(v);
+  if (!ocup) return <span className="shrink-0 text-slate-500">Libre</span>;
+  const label = etiquetaFacturador(v);
+  if (v.en_pausa) {
+    return (
+      <span className="inline-flex max-w-[min(100%,14rem)] shrink-0 items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-900">
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" aria-hidden />
+        <span className="truncate">
+          En pausa · {label}
+        </span>
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex max-w-[min(100%,14rem)] shrink-0 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-900">
+      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" aria-hidden />
+      <span className="truncate">{label}</span>
+    </span>
+  );
 }
 
 export function ResumenGestionVentanillas({
@@ -58,6 +121,9 @@ export function ResumenGestionVentanillas({
   onGestionarPiso,
   onEditVentanilla,
   onDeleteVentanilla,
+  onActivarLlamadoAutomatico,
+  onDesactivarLlamadoAutomatico,
+  onEditarLlamadoAutomatico,
   onVerTodosLosPisos,
   expandSalaPulse,
 }: {
@@ -69,6 +135,9 @@ export function ResumenGestionVentanillas({
   onGestionarPiso: (sedeId: number, salaId: number) => void;
   onEditVentanilla: (v: DigiturnoVentanilla) => void;
   onDeleteVentanilla: (v: DigiturnoVentanilla) => void;
+  onActivarLlamadoAutomatico: (v: DigiturnoVentanilla) => void;
+  onDesactivarLlamadoAutomatico: (v: DigiturnoVentanilla) => void;
+  onEditarLlamadoAutomatico: (v: DigiturnoVentanilla) => void;
   onVerTodosLosPisos: () => void;
   /** Al crear ventanilla, despliega la sala destino. */
   expandSalaPulse?: { key: string } | null;
@@ -246,13 +315,24 @@ export function ResumenGestionVentanillas({
                               Ventanilla {v.numero}
                             </span>
                             <span className="text-slate-400">·</span>
-                            <span
-                              className={
-                                ocup ? "shrink-0 font-medium text-emerald-700" : "shrink-0 text-slate-500"
-                              }
-                            >
-                              {ocup ? v.usuario_actual_username : "Libre"}
-                            </span>
+                            {ocup ? badgeConexionVentanilla(v) : <span className="shrink-0 text-slate-500">Libre</span>}
+                            <SwitchAutoCompact
+                              ventanillaId={v.id}
+                              checked={Boolean(v.llamado_automatico)}
+                              onChange={(next) => {
+                                if (next) onActivarLlamadoAutomatico(v);
+                                else onDesactivarLlamadoAutomatico(v);
+                              }}
+                            />
+                            {v.llamado_automatico ? (
+                              <button
+                                type="button"
+                                onClick={() => onEditarLlamadoAutomatico(v)}
+                                className="shrink-0 rounded-lg border border-violet-200 bg-violet-50 px-2 py-0.5 text-[11px] font-medium text-violet-900 hover:bg-violet-100"
+                              >
+                                {formatLlamadoAutomaticoPill(v.tiempo_espera_segundos ?? 15)}
+                              </button>
+                            ) : null}
                             <button
                               type="button"
                               onClick={() => onEditVentanilla(v)}

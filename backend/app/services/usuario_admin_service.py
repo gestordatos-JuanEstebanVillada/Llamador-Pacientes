@@ -4,6 +4,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.auth.admin_modules import effective_modulos_permitidos, serialize_modulos_permitidos
 from app.models.entities import Medico, Usuario
 from app.schemas.common import UsuarioOut
 from app.services.siide_service import fetch_idemed_by_usernames
@@ -115,6 +116,7 @@ def build_usuarios_out(db: Session, users: list[Usuario]) -> list[UsuarioOut]:
                 activo=bool(u.activo),
                 medico_nombre=med.nombre if med else None,
                 idemed=idemed_map.get(key),
+                modulos_permitidos=effective_modulos_permitidos(u),
             )
         )
     return out
@@ -122,6 +124,16 @@ def build_usuarios_out(db: Session, users: list[Usuario]) -> list[UsuarioOut]:
 
 def build_usuario_out(db: Session, user: Usuario) -> UsuarioOut:
     return build_usuarios_out(db, [user])[0]
+
+
+def apply_modulos_permitidos_on_save(row: Usuario, rol: str, modulos: list[str] | None) -> None:
+    r = (rol or "").strip().upper()
+    if r == "ADMIN":
+        row.modulos_permitidos = serialize_modulos_permitidos(["*"])
+    elif r == "GESTOR":
+        row.modulos_permitidos = serialize_modulos_permitidos(modulos or [])
+    else:
+        row.modulos_permitidos = serialize_modulos_permitidos([])
 
 
 def apply_usuario_create_fields(
@@ -134,12 +146,13 @@ def apply_usuario_create_fields(
     activo: int,
     medico_nombre: str | None,
     medico_id: int | None,
+    modulos_permitidos: list[str] | None = None,
 ) -> None:
     row.username = username_clean
     row.password_hash = password_hash
     row.rol = rol
     row.activo = activo
-    if rol in ("ADMIN", "GESTOR", "PANTALLA", "RECEPCION", "FACTURACION"):
+    if rol in ("ADMIN", "GESTOR", "PANTALLA", "RECEPCION", "FACTURACION", "AUTORIZACIONES"):
         row.medico_id = None
     elif rol == "MEDICO":
         row.medico_id = medico_id_for_usuario_body(
@@ -151,3 +164,4 @@ def apply_usuario_create_fields(
         )
     else:
         row.medico_id = None
+    apply_modulos_permitidos_on_save(row, rol, modulos_permitidos)

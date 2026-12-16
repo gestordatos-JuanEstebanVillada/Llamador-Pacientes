@@ -1,9 +1,16 @@
 """Consultas de solo lectura en CNCIT por CITCAR (Recepción)."""
 
-from sqlalchemy import text
+from __future__ import annotations
+
+from datetime import date, datetime
+from typing import Any
+
+from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
 from app.services.agenda_service import today_bogota
+
+_CEDULAS_BATCH = 500
 
 # Misma lógica de fecha que agenda_service (Consulta externa / médico):
 # TRUNC(TO_DATE(TRIM(c.citfci), 'DD/MM/RR')) + respaldo por texto DD/MM/YY del día.
@@ -47,6 +54,88 @@ FETCH FIRST 10 ROWS ONLY
 
 def _clean_cedula(cedula: str) -> str:
     return (cedula or "").strip().replace(" ", "")
+
+
+# Mismo JOIN CNCIT + INESP que consultar cédula; varias cédulas y rango de fechas de cita.
+_CITAS_CNCIT_LOTE_RANGO_SQL = """
+SELECT
+    REPLACE(TRIM(TO_CHAR(c.citcar)), ' ', '') AS cedula_norm,
+    TRUNC(TO_DATE(TRIM(c.citfci), 'DD/MM/RR')) AS fecha_cita,
+    TRIM(c.citesp) AS codigo_especialidad,
+    TRIM(e.espnom) AS especialidad_nombre,
+    c.cithor AS cithor
+FROM cncit c
+LEFT JOIN inesp e ON TRIM(TO_CHAR(c.citesp)) = TRIM(TO_CHAR(e.espcod))
+WHERE c.citest IN ('T', 'P')
+  AND TRUNC(TO_DATE(TRIM(c.citfci), 'DD/MM/RR')) >= TO_DATE(:fecha_ini, 'YYYY-MM-DD')
+  AND TRUNC(TO_DATE(TRIM(c.citfci), 'DD/MM/RR')) <= TO_DATE(:fecha_fin, 'YYYY-MM-DD')
+  AND REPLACE(TRIM(TO_CHAR(c.citcar)), ' ', '') IN :cedulas
+ORDER BY c.cithor ASC
+"""
+
+_INESP_CATALOGO_SQL = """
+SELECT TRIM(TO_CHAR(espcod)) AS espcod, TRIM(espnom) AS espnom
+FROM inesp
+WHERE espcod IS NOT NULL
+ORDER BY espnom ASC
+"""
+
+
+def fetch_inesp_catalogo(db: Session) -> list[dict[str, str]]:
+    """Catálogo INESP en memoria (solo SELECT)."""
+    rows = db.execute(text(_INESP_CATALOGO_SQL)).mappings().all()
+    out: list[dict[str, str]] = []
+    for r in rows:
+        cod = str(r.get("espcod") or "").strip()
+        nom = str(r.get("espnom") or "").strip()
+        if cod or nom:
+            out.append({"ideesp": cod, "especialidad": nom or cod})
+    return out
+
+
+def fetch_citas_cncit_por_cedulas_rango(
+    db: Session,
+    cedulas: list[str],
+    fecha_ini: date,
+    fecha_fin: date,
+) -> dict[str, list[dict[str, Any]]]:
+    """
+    Citas CNCIT por lote de documentos (máx. 500 por query Oracle).
+    Devuelve mapa cedula_norm → filas ordenadas por hora.
+    """
+    norm_set = {_clean_cedula(c) for c in cedulas if _clean_cedula(c)}
+    if not norm_set:
+        return {}
+    norms = sorted(norm_set)
+    stmt = text(_CITAS_CNCIT_LOTE_RANGO_SQL).bindparams(bindparam("cedulas", expanding=True))
+    index: dict[str, list[dict[str, Any]]] = {n: [] for n in norms}
+    params_base = {
+        "fecha_ini": fecha_ini.strftime("%Y-%m-%d"),
+        "fecha_fin": fecha_fin.strftime("%Y-%m-%d"),
+    }
+    for offset in range(0, len(norms), _CEDULAS_BATCH):
+        chunk = norms[offset : offset + _CEDULAS_BATCH]
+        rows = db.execute(stmt, {**params_base, "cedulas": chunk}).mappings().all()
+        for row in rows:
+            cn = str(row.get("cedula_norm") or "").strip()
+            if not cn:
+                continue
+            fc_raw = row.get("fecha_cita")
+            if isinstance(fc_raw, datetime):
+                fc = fc_raw.date()
+            elif isinstance(fc_raw, date):
+                fc = fc_raw
+            else:
+                continue
+            index.setdefault(cn, []).append(
+                {
+                    "fecha_cita": fc,
+                    "codigo_especialidad": str(row.get("codigo_especialidad") or "").strip(),
+                    "especialidad_nombre": str(row.get("especialidad_nombre") or "").strip(),
+                    "cithor": row.get("cithor"),
+                }
+            )
+    return index
 
 
 def consultar_paciente_por_cedula(db: Session, cedula: str) -> dict:

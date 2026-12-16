@@ -1,7 +1,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, Navigate } from "react-router-dom";
-import { Coffee, Loader2, PauseCircle, UserSearch, X } from "lucide-react";
+import { BarChart3, Coffee, Loader2, PauseCircle, UserSearch, X } from "lucide-react";
 import toast from "react-hot-toast";
 
 import {
@@ -13,8 +13,11 @@ import { BrandLogo } from "../../components/BrandLogo";
 import { AdminLoader } from "../../components/admin/AdminLoader";
 import { Modal } from "../../components/admin/Modal";
 import { CncitPacienteModal } from "../../components/digiturno/CncitPacienteModal";
+import { PrioridadTurnoBadge } from "../../components/digiturno/PrioridadTurnoBadge";
+import { MiProduccionAutorizacionesModal } from "../../components/facturacion/MiProduccionAutorizacionesModal";
 import { PuestoSeleccionGrid } from "../../components/digiturno/PuestoSeleccionGrid";
 import { CustomSelect } from "../../components/ui/CustomSelect";
+import { esRolAutorizaciones, etiquetaModuloOperativo } from "../../lib/ventanillaRol";
 import {
   clearFacturacionConfig,
   clearFacturacionSessionStorage,
@@ -31,8 +34,11 @@ import { useDigiturnoColaWs, type DigiturnoColaWsEvent } from "../../hooks/useDi
 import { useSedeSalaCatalog } from "../../hooks/useSedeSalaCatalog";
 import { ApiHttpError, api } from "../../lib/api";
 import { parseDigiturnoTimestamp } from "../../lib/dateBogota";
+import { etiquetaPrioridadTurno } from "../../lib/digiturnoPrioridad";
+import { formatLlamadoAutomaticoTiempo } from "../../lib/formatLlamadoAutomaticoLabel";
+import { ordenarColaFacturacion, esPrioritariaColaFacturacion } from "../../lib/colaFacturacionOrden";
+import { filtrarColaParaVentanilla } from "../../lib/colaVentanilla";
 import { formatVentanillaLabel } from "../../lib/formatVentanillaLabel";
-import { playDingDongAsync } from "../../lib/screenAudio";
 import type {
   DigiturnoDestinosReasignacion,
   DigiturnoLetraMini,
@@ -263,16 +269,6 @@ function withEstadoNormalizado(turno: DigiturnoTurno): DigiturnoTurno {
   return { ...turno, estado: normalizeEstadoTurno(turno.estado) };
 }
 
-/** Cola en vivo: el turno más reciente (último en ingresar) primero; no altera el orden de llamado en backend. */
-function sortColaEnVivoDesc(turnos: DigiturnoTurno[]): DigiturnoTurno[] {
-  return [...turnos].sort((a, b) => {
-    const ta = a.fecha_recepcion ? parseDigiturnoTimestamp(a.fecha_recepcion).getTime() : 0;
-    const tb = b.fecha_recepcion ? parseDigiturnoTimestamp(b.fecha_recepcion).getTime() : 0;
-    if (tb !== ta) return tb - ta;
-    return b.id - a.id;
-  });
-}
-
 type ToastFacturacionVariant = "success" | "info" | "neutral";
 
 function formatElapsedSeconds(totalSeconds: number): string {
@@ -362,6 +358,9 @@ export default function FacturacionPage() {
   const [draftVentanillaId, setDraftVentanillaId] = useState<number | "">("");
   const [continuing, setContinuing] = useState(false);
   const [validatingSession, setValidatingSession] = useState(true);
+  const [mensajeRelevoConfig, setMensajeRelevoConfig] = useState<string | null>(null);
+  const [modalMiProduccionAbierto, setModalMiProduccionAbierto] = useState(false);
+  const [miProduccionRefreshKey, setMiProduccionRefreshKey] = useState(0);
 
   const [cola, setCola] = useState<DigiturnoTurno[]>([]);
   const [letrasAsignadas, setLetrasAsignadas] = useState<DigiturnoLetraMini[]>([]);
@@ -397,6 +396,46 @@ export default function FacturacionPage() {
   const modoDesconectadoRef = useRef(modoDesconectado);
   modoDesconectadoRef.current = modoDesconectado;
 
+  const [llamadoAutomatico, setLlamadoAutomatico] = useState(false);
+  const [tiempoEsperaSegundos, setTiempoEsperaSegundos] = useState(15);
+  const [autoCountdown, setAutoCountdown] = useState<number | null>(null);
+  const [autoCountdownPausado, setAutoCountdownPausado] = useState(false);
+  const autoCountdownPausadoRef = useRef(false);
+  const llamadoAutomaticoRef = useRef(llamadoAutomatico);
+  const tiempoEsperaRef = useRef(tiempoEsperaSegundos);
+  const autoCountdownRef = useRef<number | null>(null);
+  const turnoActualRef = useRef(turnoActual);
+  const sinLetrasAsignadasRef = useRef(sinLetrasAsignadas);
+  const isAutoCallingRef = useRef(false);
+  const autoIntervalRef = useRef<number | null>(null);
+  const ejecutarLlamadoAutomaticoRef = useRef<(() => Promise<void>) | null>(null);
+  const usernameRef = useRef(username);
+  usernameRef.current = username;
+  const expulsarPorRelevoRef = useRef<
+    (opts: { ventanillaNombre: string; usuarioEntrante: string }) => void
+  >(() => {});
+
+  llamadoAutomaticoRef.current = llamadoAutomatico;
+  tiempoEsperaRef.current = tiempoEsperaSegundos;
+  autoCountdownRef.current = autoCountdown;
+  turnoActualRef.current = turnoActual;
+  sinLetrasAsignadasRef.current = sinLetrasAsignadas;
+
+  const clearAutoTimer = useCallback(() => {
+    if (autoIntervalRef.current != null) {
+      window.clearInterval(autoIntervalRef.current);
+      autoIntervalRef.current = null;
+    }
+    setAutoCountdown(null);
+    setAutoCountdownPausado(false);
+    autoCountdownPausadoRef.current = false;
+    autoCountdownRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    autoCountdownPausadoRef.current = autoCountdownPausado;
+  }, [autoCountdownPausado]);
+
   const tieneTurnoActivo = turnoActual !== null;
   const bloquearNuevasFichas = modoDesconectado && !turnoActual;
 
@@ -426,6 +465,7 @@ export default function FacturacionPage() {
     (turno: DigiturnoTurno) => {
       const turnoNorm = withEstadoNormalizado(turno);
       const inicio = resolverInicioAtencionMs(turnoNorm);
+      turnoActualRef.current = turnoNorm;
       setTurnoActual(turnoNorm);
       setAtencionInicioMs(inicio);
       if (username) {
@@ -526,17 +566,23 @@ export default function FacturacionPage() {
           soloActivas: true,
         });
         const vent = rows.find((v) => v.id === stored.ventanillaId);
-        const ok =
-          vent &&
-          (!vent.usuario_actual_username || vent.usuario_actual_username === username);
-        if (ok) {
-          setCfg(stored);
-          setIsConfigured(true);
-          setDraftSedeId(stored.sedeId);
-          setDraftSalaId(stored.salaId);
-        } else {
+        if (!vent) {
           clearFacturacionConfig();
+          return;
         }
+        const ocupadaPorOtro =
+          (vent.ocupada || Boolean(vent.usuario_actual_username?.trim())) &&
+          vent.usuario_actual_username &&
+          vent.usuario_actual_username !== username;
+        if (ocupadaPorOtro) {
+          clearFacturacionConfig();
+          return;
+        }
+        await api.digiturno.ocuparVentanilla(token, vent.id);
+        setCfg(stored);
+        setIsConfigured(true);
+        setDraftSedeId(stored.sedeId);
+        setDraftSalaId(stored.salaId);
       } catch {
         clearFacturacionConfig();
       } finally {
@@ -570,28 +616,49 @@ export default function FacturacionPage() {
     colaLenRef.current = cola.length;
   }, [cola]);
 
-  const playColaChime = useCallback(() => {
-    try {
-      const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!Ctor) return;
-      const ctx = new Ctor();
-      void playDingDongAsync(ctx).finally(() => void ctx.close());
-    } catch {
-      /* sin audio */
-    }
-  }, []);
+  const intentarIniciarCuentaRegresivaAuto = useCallback(
+    (colaPendiente: number) => {
+      if (colaPendiente < 1) return;
+      if (!llamadoAutomaticoRef.current || modoDesconectadoRef.current) return;
+      if (turnoActualRef.current) return;
+      if (sinLetrasAsignadasRef.current) return;
+      if (isAutoCallingRef.current) return;
+      if (autoCountdownRef.current !== null || autoIntervalRef.current !== null) return;
+
+      let remaining = tiempoEsperaRef.current;
+      setAutoCountdown(remaining);
+      autoCountdownRef.current = remaining;
+      autoIntervalRef.current = window.setInterval(() => {
+        if (autoCountdownPausadoRef.current) return;
+        remaining -= 1;
+        if (remaining <= 0) {
+          clearAutoTimer();
+          void ejecutarLlamadoAutomaticoRef.current?.();
+        } else {
+          autoCountdownRef.current = remaining;
+          setAutoCountdown(remaining);
+        }
+      }, 1_000);
+    },
+    [clearAutoTimer],
+  );
 
   const reloadCola = useCallback(
     async (event?: DigiturnoColaWsEvent) => {
-      if (!token || !cfg) return;
+      if (!token || !cfg) return 0;
       const prevLen = colaLenRef.current;
       const res = await api.digiturno.getCola(token, cfg.sedeId, cfg.salaId, cfg.ventanillaId);
-      const turnosOrdenados = sortColaEnVivoDesc(res.turnos);
+      const visible = filtrarColaParaVentanilla(res.turnos, cfg.ventanillaId);
+      const turnosOrdenados = ordenarColaFacturacion(visible);
       setCola(turnosOrdenados);
+      colaLenRef.current = turnosOrdenados.length;
+      if (turnosOrdenados.length === 0) {
+        clearAutoTimer();
+      }
       setLetrasAsignadas(res.letras_asignadas);
       setSinLetrasAsignadas(res.sin_letras_asignadas);
+
       if (prevLen === 0 && turnosOrdenados.length >= 1 && event && !modoDesconectadoRef.current) {
-        playColaChime();
         const match = event.codigo_ficha
           ? turnosOrdenados.find((r) => r.codigo_ficha === event.codigo_ficha)
           : turnosOrdenados[0];
@@ -600,8 +667,54 @@ export default function FacturacionPage() {
           window.setTimeout(() => setHighlightedTurnoIds(new Set()), 2_000);
         }
       }
+
+      if (!res.sin_letras_asignadas) {
+        intentarIniciarCuentaRegresivaAuto(turnosOrdenados.length);
+      }
+      return turnosOrdenados.length;
     },
-    [token, cfg, playColaChime],
+    [token, cfg, intentarIniciarCuentaRegresivaAuto, clearAutoTimer],
+  );
+
+  const ejecutarLlamadoAutomatico = useCallback(async () => {
+    const activeCfg = cfgRef.current;
+    if (!token || !activeCfg?.ventanillaId) return;
+    if (isAutoCallingRef.current) return;
+    if (!llamadoAutomaticoRef.current || modoDesconectadoRef.current) return;
+    if (turnoActualRef.current) return;
+    if (sinLetrasAsignadasRef.current) return;
+
+    isAutoCallingRef.current = true;
+    clearAutoTimer();
+    try {
+      const turno = await api.digiturno.llamarSiguiente(token, activeCfg.ventanillaId);
+      aplicarTurnoActivo(turno);
+      await reloadCola();
+    } catch (e) {
+      if (e instanceof ApiHttpError && e.status === 409) {
+        toast.error(e.message);
+        return;
+      }
+      if (!manejarConflictoTurno(e)) {
+        toast.error(e instanceof Error ? e.message : "Sin fichas en espera");
+      }
+    } finally {
+      isAutoCallingRef.current = false;
+    }
+  }, [token, aplicarTurnoActivo, clearAutoTimer, reloadCola, manejarConflictoTurno]);
+
+  useEffect(() => {
+    ejecutarLlamadoAutomaticoRef.current = ejecutarLlamadoAutomatico;
+  }, [ejecutarLlamadoAutomatico]);
+
+  const trasCierreFichaYCola = useCallback(
+    async (colaPendiente: number) => {
+      await hidratarTurnoActivo();
+      if (!turnoActualRef.current) {
+        intentarIniciarCuentaRegresivaAuto(colaPendiente);
+      }
+    },
+    [hidratarTurnoActivo, intentarIniciarCuentaRegresivaAuto],
   );
 
   useEffect(() => {
@@ -628,6 +741,40 @@ export default function FacturacionPage() {
       ) {
         return;
       }
+      if (event.type === "ventanilla_config_actualizada") {
+        if (
+          event.ventanilla_id != null &&
+          active?.ventanillaId != null &&
+          Number(event.ventanilla_id) === Number(active.ventanillaId)
+        ) {
+          setLlamadoAutomatico(Boolean(event.llamado_automatico));
+          setTiempoEsperaSegundos(event.tiempo_espera_segundos ?? 15);
+          if (!event.llamado_automatico) clearAutoTimer();
+        }
+        return;
+      }
+      if (event.type === "ventanilla_relevada") {
+        const miVentanilla =
+          active?.ventanillaId != null &&
+          event.ventanilla_id != null &&
+          Number(event.ventanilla_id) === Number(active.ventanillaId);
+        const entrante = (event.usuario_entrante_username ?? "").trim();
+        const soyYo = entrante !== "" && entrante === (usernameRef.current ?? "");
+        if (miVentanilla && !soyYo) {
+          const ventNombre =
+            event.ventanilla_nombre?.trim() ||
+            (event.ventanilla_numero
+              ? formatVentanillaLabel(event.ventanilla_numero)
+              : `Ventanilla ${event.ventanilla_id}`);
+          const entranteLabel =
+            event.usuario_entrante_nombre?.trim() || entrante || "otro usuario";
+          expulsarPorRelevoRef.current({
+            ventanillaNombre: ventNombre,
+            usuarioEntrante: entranteLabel,
+          });
+        }
+        return;
+      }
       if (modoDesconectadoRef.current) return;
       void reloadCola(event);
     },
@@ -640,6 +787,8 @@ export default function FacturacionPage() {
       const st = await api.digiturno.getEstadoConexionFacturacion(token, cfg.ventanillaId);
       setModoDesconectado(st.desconectado);
       setMotivoPausa(st.motivo);
+      if (st.llamado_automatico != null) setLlamadoAutomatico(Boolean(st.llamado_automatico));
+      if (st.tiempo_espera_segundos != null) setTiempoEsperaSegundos(st.tiempo_espera_segundos);
       if (st.desconectado && st.hora_inicio) {
         setPausaInicioMs(parseDigiturnoTimestamp(st.hora_inicio).getTime());
       } else {
@@ -657,6 +806,22 @@ export default function FacturacionPage() {
   }, [isConfigured, cfg?.ventanillaId, sincronizarEstadoConexion]);
 
   useEffect(() => {
+    if (!cfg?.ventanillaId) return;
+    const v = ventanillas.find((x) => x.id === cfg.ventanillaId);
+    if (!v) return;
+    if (v.llamado_automatico != null) setLlamadoAutomatico(Boolean(v.llamado_automatico));
+    if (v.tiempo_espera_segundos != null) setTiempoEsperaSegundos(v.tiempo_espera_segundos);
+  }, [ventanillas, cfg?.ventanillaId]);
+
+  useEffect(() => {
+    if (modoDesconectado) clearAutoTimer();
+  }, [modoDesconectado, clearAutoTimer]);
+
+  useEffect(() => {
+    return () => clearAutoTimer();
+  }, [clearAutoTimer, cfg?.ventanillaId]);
+
+  useEffect(() => {
     if (!modoDesconectado || pausaInicioMs == null) {
       setPausaElapsed(0);
       return;
@@ -672,6 +837,7 @@ export default function FacturacionPage() {
     if (!token || !cfg) return;
     setCambiandoConexion(true);
     try {
+      clearAutoTimer();
       const st = await api.digiturno.setEstadoConexionFacturacion(token, {
         ventanillaId: cfg.ventanillaId,
         sedeId: cfg.sedeId,
@@ -774,12 +940,78 @@ export default function FacturacionPage() {
   );
 
   const clearTurnoActivo = useCallback(() => {
+    turnoActualRef.current = null;
     setTurnoActual(null);
     setAtencionInicioMs(null);
     setElapsedSeconds(0);
     limpiarConsultaPaciente();
     if (username) persistTurnoActivoSession(username, null, null);
   }, [username, limpiarConsultaPaciente]);
+
+  const expulsarPorRelevo = useCallback(
+    (opts: { ventanillaNombre: string; usuarioEntrante: string }) => {
+      const active = cfgRef.current;
+      clearAutoTimer();
+      clearTurnoActivo();
+      clearFacturacionConfig();
+      setModoDesconectado(false);
+      setMotivoPausa(null);
+      setPausaInicioMs(null);
+      setPausaElapsed(0);
+      setPopoverPausaAbierto(false);
+      setTurnoAtrapadoAlerta(null);
+      setCola([]);
+      setCfg(null);
+      setIsConfigured(false);
+      if (active) {
+        saveFacturacionDraft({
+          sedeId: active.sedeId,
+          salaId: active.salaId,
+          sedeNombre: active.sedeNombre,
+          salaNombre: active.salaNombre,
+        });
+        setDraftSedeId(active.sedeId);
+        setDraftSalaId(active.salaId);
+        void fetchVentanillasForSala(active.salaId);
+      }
+      setDraftVentanillaId("");
+      const msg = `Tu sesión en ${opts.ventanillaNombre} fue cerrada porque ${opts.usuarioEntrante} ingresó a esta ventanilla.`;
+      setMensajeRelevoConfig(msg);
+      toastFacturacion("Ventanilla relevada", msg, "info");
+    },
+    [clearAutoTimer, clearTurnoActivo, fetchVentanillasForSala],
+  );
+
+  useEffect(() => {
+    expulsarPorRelevoRef.current = expulsarPorRelevo;
+  }, [expulsarPorRelevo]);
+
+  const verificarSigueEnSuVentanilla = useCallback(async () => {
+    if (!token || !cfg?.ventanillaId || !username || !isConfigured) return;
+    try {
+      const rows = await api.digiturno.listVentanillas(token, {
+        salaId: cfg.salaId,
+        soloActivas: true,
+      });
+      const vent = rows.find((v) => v.id === cfg.ventanillaId);
+      if (!vent?.usuario_actual_username?.trim()) return;
+      if (vent.usuario_actual_username === username) return;
+      expulsarPorRelevo({
+        ventanillaNombre: formatVentanillaLabel(vent.numero),
+        usuarioEntrante: vent.usuario_actual_username,
+      });
+    } catch {
+      /* respaldo opcional */
+    }
+  }, [token, cfg, username, isConfigured, expulsarPorRelevo]);
+
+  useEffect(() => {
+    if (!isConfigured || !cfg?.ventanillaId) return;
+    const id = window.setInterval(() => {
+      void verificarSigueEnSuVentanilla();
+    }, 25_000);
+    return () => window.clearInterval(id);
+  }, [isConfigured, cfg?.ventanillaId, verificarSigueEnSuVentanilla]);
 
   const handleLiberarAtrapado = useCallback(async () => {
     if (!token || !cfg?.ventanillaId) return;
@@ -915,6 +1147,7 @@ export default function FacturacionPage() {
 
   const llamarSiguiente = async () => {
     if (!cfg?.ventanillaId) return;
+    clearAutoTimer();
     try {
       const turno = await api.digiturno.llamarSiguiente(token, cfg.ventanillaId);
       aplicarTurnoActivo(turno);
@@ -978,11 +1211,16 @@ export default function FacturacionPage() {
     try {
       await api.digiturno.finalizarFacturacion(token, turnoActual.id);
       clearTurnoActivo();
-      await reloadCola();
-      await hidratarTurnoActivo();
+      const pendientes = await reloadCola();
+      await trasCierreFichaYCola(pendientes);
+      if (rol === "AUTORIZACIONES") {
+        setMiProduccionRefreshKey((k) => k + 1);
+      }
       toastFacturacion(
-        "Facturación finalizada",
-        `Ficha ${codigo} enviada a consulta médica · Duración: ${duracion}`,
+        rol === "AUTORIZACIONES" ? "Autorización finalizada" : "Facturación finalizada",
+        rol === "AUTORIZACIONES"
+          ? `Ficha ${codigo} · Ciclo cerrado en Autorizaciones · Duración: ${duracion}`
+          : `Ficha ${codigo} enviada a consulta médica · Duración: ${duracion}`,
         "success",
       );
     } catch (e) {
@@ -997,8 +1235,8 @@ export default function FacturacionPage() {
     try {
       await api.digiturno.noPresentado(token, turnoActual.id);
       clearTurnoActivo();
-      await reloadCola();
-      await hidratarTurnoActivo();
+      const pendientes = await reloadCola();
+      await trasCierreFichaYCola(pendientes);
       toastFacturacion(
         "No presentado",
         `Ficha ${codigo} marcada como No presentado.`,
@@ -1057,7 +1295,8 @@ export default function FacturacionPage() {
         ventanilla_destino_id: ventanillaId,
       });
       clearTurnoActivo();
-      await reloadCola();
+      const pendientes = await reloadCola();
+      await trasCierreFichaYCola(pendientes);
       setModalReasignar(false);
       toastFacturacion(
         "Turno reasignado",
@@ -1072,6 +1311,43 @@ export default function FacturacionPage() {
   const ventanillaDisponible = (v: DigiturnoVentanilla) =>
     !v.usuario_actual_username || v.usuario_actual_username === username;
 
+  const draftVentanillaSeleccionada =
+    draftVentanillaId !== ""
+      ? ventanillas.find((v) => v.id === draftVentanillaId)
+      : undefined;
+  const draftOcupadaPorOtro = Boolean(
+    draftVentanillaSeleccionada?.usuario_actual_username?.trim() &&
+      draftVentanillaSeleccionada.usuario_actual_username !== username,
+  );
+
+  const badgeModuloOperativo = (
+    <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
+      Módulo operativo · Rol: {etiquetaModuloOperativo(rol)}
+    </span>
+  );
+
+  const botonMiProduccion =
+    esRolAutorizaciones(rol) ? (
+      <button
+        type="button"
+        onClick={() => setModalMiProduccionAbierto(true)}
+        className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-900 hover:bg-sky-100"
+      >
+        <BarChart3 className="h-4 w-4 shrink-0" aria-hidden />
+        Mi Producción
+      </button>
+    ) : null;
+
+  const modalMiProduccion = (
+    <MiProduccionAutorizacionesModal
+      open={modalMiProduccionAbierto}
+      onClose={() => setModalMiProduccionAbierto(false)}
+      token={token}
+      username={username}
+      refreshKey={miProduccionRefreshKey}
+    />
+  );
+
   if (!isConfigured) {
     const canContinue =
       draftSedeId !== "" && draftSalaId !== "" && draftVentanillaId !== "" && !continuing;
@@ -1082,7 +1358,9 @@ export default function FacturacionPage() {
           <div className="mx-auto flex max-w-4xl items-center justify-between gap-3">
             <BrandLogo className="h-9 w-auto" />
             <div className="flex flex-wrap items-center gap-2 text-sm">
-              {username && <span className="text-slate-600">{username} · {rol}</span>}
+              {badgeModuloOperativo}
+              {username && <span className="text-slate-600">{username}</span>}
+              {botonMiProduccion}
               {rol === "ADMIN" && (
                 <Link to="/admin" className="rounded-xl border border-gray-200 px-3 py-2 text-rose-600 hover:bg-rose-50">
                   ← Volver a Admin
@@ -1094,6 +1372,7 @@ export default function FacturacionPage() {
             </div>
           </div>
         </header>
+        {modalMiProduccion}
 
         <div className="flex flex-1 flex-col items-center justify-center px-4 py-8">
           <div className="my-auto w-full max-w-md rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm">
@@ -1101,6 +1380,15 @@ export default function FacturacionPage() {
             <p className="mt-2 text-sm text-slate-500">
               Selecciona la sede, el piso y la ventanilla desde donde vas a atender.
             </p>
+
+            {mensajeRelevoConfig && (
+              <p
+                role="alert"
+                className="mt-4 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900"
+              >
+                {mensajeRelevoConfig}
+              </p>
+            )}
 
             <label className="mt-6 block text-sm font-medium text-slate-700">
               1. Sede
@@ -1157,16 +1445,37 @@ export default function FacturacionPage() {
                 ) : (
                   <PuestoSeleccionGrid
                     selectedId={draftVentanillaId}
-                    onSelect={setDraftVentanillaId}
-                    items={ventanillas.map((v) => ({
-                      id: v.id,
-                      titulo: v.numero,
-                      tituloCompleto: v.descripcion ? `Ventanilla ${v.numero} · ${v.descripcion}` : undefined,
-                      libre: ventanillaDisponible(v),
-                      esMio: v.usuario_actual_username === username,
-                      ocupante: v.usuario_actual_username,
-                    }))}
+                    onSelect={(id) => {
+                      setDraftVentanillaId(id);
+                      setMensajeRelevoConfig(null);
+                    }}
+                    items={ventanillas.map((v) => {
+                      const libre = ventanillaDisponible(v);
+                      const ocupanteUser = v.usuario_actual_username?.trim();
+                      return {
+                        id: v.id,
+                        titulo: v.numero,
+                        tituloCompleto: v.descripcion
+                          ? `Ventanilla ${v.numero} · ${v.descripcion}`
+                          : undefined,
+                        libre,
+                        seleccionable: true,
+                        esMio: ocupanteUser === username,
+                        ocupante: libre
+                          ? undefined
+                          : ocupanteUser
+                            ? `Ocupada · ${ocupanteUser}`
+                            : "Ocupada",
+                      };
+                    })}
                   />
+                )}
+                {draftOcupadaPorOtro && draftVentanillaSeleccionada?.usuario_actual_username && (
+                  <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50/90 px-3 py-2 text-sm text-amber-950">
+                    Esta ventanilla está ocupada por{" "}
+                    <strong>{draftVentanillaSeleccionada.usuario_actual_username}</strong>. Al continuar,
+                    se cerrará su sesión y ingresarás tú a este puesto.
+                  </p>
                 )}
               </div>
             )}
@@ -1192,7 +1501,10 @@ export default function FacturacionPage() {
           <div className="flex items-center gap-3">
             <BrandLogo className="h-9 w-auto" />
             <div>
-              <p className="text-sm font-semibold text-slate-800">Facturación · Digiturno</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-sm font-semibold text-slate-800">Ventanilla · Digiturno</p>
+                {badgeModuloOperativo}
+              </div>
               {cfg && (
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="text-xs font-medium text-emerald-700">
@@ -1339,6 +1651,7 @@ export default function FacturacionPage() {
             >
               Cambiar ventanilla
             </button>
+            {botonMiProduccion}
             {rol === "ADMIN" && (
               <Link to="/admin" className="rounded-xl border border-gray-200 px-3 py-2 text-rose-600 hover:bg-rose-50">
                 ← Volver a Admin
@@ -1350,6 +1663,7 @@ export default function FacturacionPage() {
           </div>
         </div>
       </header>
+      {modalMiProduccion}
 
       <main className="mx-auto max-w-6xl space-y-6 p-4">
         {turnoAtrapadoAlerta && (
@@ -1404,6 +1718,31 @@ export default function FacturacionPage() {
                   ? "Cola en pausa · modo desconectado"
                   : `${cola.length} ficha(s) en espera`}
               </p>
+              {autoCountdown != null && !bloquearNuevasFichas && (
+                <div className="mx-auto mt-4 flex max-w-lg flex-col items-center gap-2 rounded-xl border border-violet-200 bg-violet-50 px-4 py-3 text-sm text-violet-950">
+                  <p className="text-center font-medium leading-snug">
+                    Esperando desplazamiento del paciente · Llamado automático en{" "}
+                    {formatLlamadoAutomaticoTiempo(autoCountdown)}
+                    {autoCountdownPausado ? " (pausado)" : ""}
+                  </p>
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void ejecutarLlamadoAutomatico()}
+                      className="rounded-lg bg-violet-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-800"
+                    >
+                      Llamar ahora
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAutoCountdownPausado((p) => !p)}
+                      className="rounded-lg border border-violet-300 bg-white px-3 py-1.5 text-xs font-semibold text-violet-900 hover:bg-violet-100"
+                    >
+                      {autoCountdownPausado ? "Reanudar" : "Pausar"}
+                    </button>
+                  </div>
+                </div>
+              )}
               <button
                 type="button"
                 disabled={tieneTurnoActivo || sinLetrasAsignadas || bloquearNuevasFichas}
@@ -1440,7 +1779,7 @@ export default function FacturacionPage() {
               <div className="pr-0 sm:pr-40">
                 <p className="text-5xl font-black text-rose-600">{turnoActual.codigo_ficha}</p>
                 <p className="mt-2 text-sm font-medium text-slate-700">
-                  {turnoActual.paciente_cedula || "—"} · {turnoActual.prioridad_nombre}
+                  {turnoActual.paciente_cedula || "—"} · {etiquetaPrioridadTurno(turnoActual)}
                 </p>
                 <ReasignacionActivaPill turno={turnoActual} />
               </div>
@@ -1467,7 +1806,9 @@ export default function FacturacionPage() {
                     onClick={() => void handleFinalizarFacturacion()}
                     className="rounded-xl bg-[#E11D48] px-6 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-rose-700"
                   >
-                    Finalizar facturación (Enviar a médico)
+                    {rol === "AUTORIZACIONES"
+                      ? "Finalizar autorización"
+                      : "Finalizar facturación (Enviar a médico)"}
                   </button>
                 )}
               </div>
@@ -1553,17 +1894,23 @@ export default function FacturacionPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
-              {cola.map((t, idx) => (
+              {cola.map((t, idx) => {
+                const prioritaria = esPrioritariaColaFacturacion(t);
+                const destacada = highlightedTurnoIds.has(t.id);
+                const rowClass = prioritaria
+                  ? "bg-red-50/90 hover:bg-red-100/80 border-l-4 border-l-red-500"
+                  : destacada
+                    ? "bg-rose-50"
+                    : "";
+                return (
                 <tr
                   key={t.id}
-                  className={`transition-colors duration-500 ${
-                    highlightedTurnoIds.has(t.id) ? "bg-rose-50" : ""
-                  }`}
+                  className={`transition-colors duration-500 ${rowClass}`}
                 >
                   <td className="px-2 py-2">{idx + 1}</td>
                   <td className="px-2 py-2 font-bold text-rose-600">{t.codigo_ficha}</td>
                   <td className="px-2 py-2">
-                    <span className="rounded-full bg-rose-50 px-2 py-0.5 text-xs text-rose-700">{t.prioridad_nombre}</span>
+                    <PrioridadTurnoBadge turno={t} prioritario={prioritaria} />
                   </td>
                   <td className="px-4 py-3.5 text-sm font-medium text-slate-700">
                     {t.paciente_cedula || "—"}
@@ -1610,7 +1957,8 @@ export default function FacturacionPage() {
                     </button>
                   </td>
                 </tr>
-              ))}
+              );
+              })}
             </tbody>
           </table>
         </section>

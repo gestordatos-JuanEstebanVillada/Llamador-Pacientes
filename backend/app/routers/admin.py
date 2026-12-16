@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
+from app.auth.admin_modules import catalog_for_api
 from app.auth.deps import require_admin, require_admin_panel
 from app.auth.security import hash_password
 from app.database import get_db
@@ -34,6 +35,7 @@ from app.services.audit_query import list_auditoria, roles_for_context
 from app.services.audit_service import registrar_auditoria
 from app.services.presence_service import build_consultorios_en_vivo
 from app.services.usuario_admin_service import (
+    apply_modulos_permitidos_on_save,
     apply_usuario_create_fields,
     assert_username_available,
     build_usuario_out,
@@ -430,6 +432,11 @@ def delete_medico(medico_id: int, db: Session = Depends(get_db), _=Depends(requi
     return MessageOut(message="Médico eliminado")
 
 
+@router.get("/modulos-catalog")
+def get_modulos_catalog(_: Usuario = Depends(require_admin)):
+    return catalog_for_api()
+
+
 @router.get("/usuarios", response_model=list[UsuarioOut])
 def list_usuarios(db: Session = Depends(get_db), _=Depends(require_admin_panel)):
     users = db.query(Usuario).filter(Usuario.activo == 1).order_by(Usuario.username).all()
@@ -446,7 +453,7 @@ async def create_usuario(
     assert_username_available(db, username_clean)
     if body.rol == "PANTALLA" and (body.medico_id or body.medico_nombre):
         raise HTTPException(status_code=400, detail="PANTALLA no debe tener médico asociado")
-    if body.rol in ("ADMIN", "GESTOR", "PANTALLA", "RECEPCION", "FACTURACION") and (
+    if body.rol in ("ADMIN", "GESTOR", "PANTALLA", "RECEPCION", "FACTURACION", "AUTORIZACIONES") and (
         body.medico_id or body.medico_nombre
     ):
         raise HTTPException(status_code=400, detail="Este rol no debe tener médico asociado")
@@ -465,6 +472,7 @@ async def create_usuario(
             activo=activo_int,
             medico_nombre=body.medico_nombre,
             medico_id=body.medico_id,
+            modulos_permitidos=body.modulos_permitidos,
         )
         if existing.rol == "MEDICO" and not existing.medico_id:
             raise HTTPException(
@@ -500,6 +508,7 @@ async def create_usuario(
         activo=activo_int,
         medico_nombre=body.medico_nombre,
         medico_id=body.medico_id,
+        modulos_permitidos=body.modulos_permitidos,
     )
     if row.rol == "MEDICO" and not row.medico_id:
         raise HTTPException(
@@ -536,7 +545,7 @@ def update_usuario(
     next_rol = body.rol if body.rol is not None else row.rol
     if body.rol is not None:
         row.rol = body.rol
-        if body.rol in ("ADMIN", "GESTOR", "PANTALLA", "RECEPCION", "FACTURACION"):
+        if body.rol in ("ADMIN", "GESTOR", "PANTALLA", "RECEPCION", "FACTURACION", "AUTORIZACIONES"):
             row.medico_id = None
     if next_rol == "MEDICO":
         if body.medico_nombre is not None or body.medico_id is not None:
@@ -554,6 +563,13 @@ def update_usuario(
             )
     if body.activo is not None:
         row.activo = _bool_to_int(body.activo)
+    if body.modulos_permitidos is not None or body.rol is not None:
+        mods = body.modulos_permitidos
+        if mods is None and row.rol == "GESTOR":
+            from app.auth.admin_modules import parse_modulos_permitidos_raw
+
+            mods = parse_modulos_permitidos_raw(row.modulos_permitidos)
+        apply_modulos_permitidos_on_save(row, row.rol, mods)
     if row.rol == "MEDICO" and not row.medico_id:
         raise HTTPException(
             status_code=400,

@@ -22,6 +22,7 @@ const ROL_OPTIONS_DIGITURNO: { value: string; label: string }[] = [
   { value: "PANTALLA", label: "Pantalla" },
   { value: "RECEPCION", label: "Recepción" },
   { value: "FACTURACION", label: "Facturación" },
+  { value: "AUTORIZACIONES", label: "Autorizaciones" },
 ];
 
 type AppliedFilters = {
@@ -61,6 +62,7 @@ function rolLabel(rol: string): string {
     PANTALLA: "Pantalla",
     RECEPCION: "Recepción",
     FACTURACION: "Facturación",
+    AUTORIZACIONES: "Autorizaciones",
     SISTEMA: "Sistema",
   };
   return map[rol] ?? rol;

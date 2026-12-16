@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from "framer-motion";
 
+import { etiquetaTurnoVentanillaDigiturno } from "../../lib/digiturnoTurnoVentanillaLabel";
 import { formatVentanillaLabel } from "../../lib/formatVentanillaLabel";
 
 export const DIGITURNO_SPOTLIGHT_MS = 5_500;
@@ -9,6 +10,7 @@ export type DigiturnoSpotlightTurno = {
   codigo_ficha: string;
   ventanilla_numero: string;
   rellamado: boolean;
+  rol_llamado?: string | null;
 };
 
 const CENTER_SPRING = { type: "spring" as const, stiffness: 340, damping: 24 };
@@ -20,6 +22,7 @@ export function DigiturnoCallingTicket({
   turno: DigiturnoSpotlightTurno;
   variant?: "overlay" | "sidebar";
 }) {
+  const tituloTurno = etiquetaTurnoVentanillaDigiturno(turno.rol_llamado);
   if (variant === "sidebar") {
     return (
       <div className="w-full overflow-hidden rounded-2xl border-2 border-rose-500/80 bg-white p-4 text-center shadow-lg">
@@ -30,7 +33,7 @@ export function DigiturnoCallingTicket({
               <span className="relative inline-flex h-2 w-2 rounded-full bg-rose-600" />
             </span>
             <span className="truncate text-[9px] font-extrabold uppercase tracking-wide text-rose-600">
-              Turno de facturación
+              {tituloTurno}
             </span>
           </div>
           <span className="shrink-0 rounded-full bg-rose-600 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
@@ -69,7 +72,7 @@ export function DigiturnoCallingTicket({
             <span className="relative inline-flex h-2 w-2 rounded-full bg-[#E11D48]" />
           </span>
           <span className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-[#E11D48] sm:text-xs">
-            Turno de facturación
+            {tituloTurno}
           </span>
         </div>
         <span className="rounded-full bg-[#E11D48] px-2.5 py-0.5 text-[10px] font-bold uppercase text-white sm:text-xs">

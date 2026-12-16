@@ -4,6 +4,8 @@ import { Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { CustomSelect } from "../../ui/CustomSelect";
 import { TrazabilidadDigiturnoLayout } from "./TrazabilidadDigiturnoLayout";
 import { ProduccionFacturacionView } from "./ProduccionFacturacionView";
+import { ProduccionAutorizacionesView } from "./ProduccionAutorizacionesView";
+import { PromedioEspecialidadView } from "./PromedioEspecialidadView";
 import { TrazabilidadPacientesView } from "./TrazabilidadPacientesView";
 import { TrazabilidadResumenView } from "./TrazabilidadResumenView";
 import { Pencil, Plus, Search, Trash2, X } from "lucide-react";
@@ -15,6 +17,7 @@ import { AdminLoader } from "../AdminLoader";
 import { Modal } from "../Modal";
 import { ToggleSwitch } from "../ToggleSwitch";
 import { ResumenGestionVentanillas } from "./ResumenGestionVentanillas";
+import { LlamadoAutomaticoVentanillaModal } from "./LlamadoAutomaticoVentanillaModal";
 import { salaKeyFor } from "./salaListaColapsable";
 import { VentanillaLetraAsignacionPanel } from "./VentanillaLetraAsignacionPanel";
 import { RecepcionLetraAsignacionPanel } from "./RecepcionLetraAsignacionPanel";
@@ -23,6 +26,7 @@ import { formatHoraAmPm, todayIsoBogota } from "../../../lib/dateBogota";
 import { buildVisiblePages } from "../../../lib/pagination";
 import type {
   DigiturnoEstadisticas,
+  DigiturnoEstadisticasArea,
   DigiturnoLetra,
   DigiturnoPrioridad,
   DigiturnoVentanilla,
@@ -213,13 +217,16 @@ export function DigiturnoAdminRoutes({
   token,
   sedes,
   salas,
-  isAdmin,
+  isAdmin: _isAdmin,
+  canAccessModule,
 }: {
   token: string;
   sedes: Sede[];
   salas: Sala[];
   isAdmin: boolean;
+  canAccessModule: (moduloKey: string) => boolean;
 }) {
+  void _isAdmin;
   return (
     <Routes>
       <Route path="/" element={<Navigate to="estadisticas" replace />} />
@@ -227,7 +234,9 @@ export function DigiturnoAdminRoutes({
       <Route
         path="trazabilidad"
         element={
-          isAdmin ? (
+          canAccessModule("trazabilidad") ||
+          canAccessModule("trazabilidad-resumen") ||
+          canAccessModule("trazabilidad-pacientes") ? (
             <TrazabilidadDigiturnoLayout token={token} sedes={sedes} />
           ) : (
             <Navigate to="/admin/digiturno/estadisticas" replace />
@@ -241,8 +250,28 @@ export function DigiturnoAdminRoutes({
       <Route
         path="produccion-facturacion"
         element={
-          isAdmin ? (
+          canAccessModule("produccion-facturacion") ? (
             <ProduccionFacturacionView token={token} sedes={sedes} salas={salas} />
+          ) : (
+            <Navigate to="/admin/digiturno/estadisticas" replace />
+          )
+        }
+      />
+      <Route
+        path="produccion-autorizaciones"
+        element={
+          canAccessModule("produccion-autorizaciones") ? (
+            <ProduccionAutorizacionesView token={token} />
+          ) : (
+            <Navigate to="/admin/digiturno/estadisticas" replace />
+          )
+        }
+      />
+      <Route
+        path="promedio-especialidad"
+        element={
+          canAccessModule("promedio-especialidad") ? (
+            <PromedioEspecialidadView token={token} sedes={sedes} />
           ) : (
             <Navigate to="/admin/digiturno/estadisticas" replace />
           )
@@ -276,6 +305,7 @@ function EstadisticasPanel({ token, sedes, salas }: { token: string; sedes: Sede
   const [sedeId, setSedeId] = useState<number | "">("");
   const [salaId, setSalaId] = useState<number | "">("");
   const [letraId, setLetraId] = useState<number | "">("");
+  const [area, setArea] = useState<DigiturnoEstadisticasArea>("todos");
   const [letras, setLetras] = useState<DigiturnoLetra[]>([]);
   const [data, setData] = useState<DigiturnoEstadisticas | null>(null);
   const [loading, setLoading] = useState(false);
@@ -309,6 +339,7 @@ function EstadisticasPanel({ token, sedes, salas }: { token: string; sedes: Sede
         sedeId: sedeId === "" ? undefined : sedeId,
         salaId: salaId === "" ? undefined : salaId,
         letraId: letraId === "" ? undefined : letraId,
+        area,
       });
       setData(res);
     } catch (e) {
@@ -316,7 +347,7 @@ function EstadisticasPanel({ token, sedes, salas }: { token: string; sedes: Sede
     } finally {
       setLoading(false);
     }
-  }, [token, fechaInicio, fechaFin, sedeId, salaId, letraId]);
+  }, [token, fechaInicio, fechaFin, sedeId, salaId, letraId, area]);
 
   useEffect(() => {
     void cargar();
@@ -324,7 +355,7 @@ function EstadisticasPanel({ token, sedes, salas }: { token: string; sedes: Sede
 
   useEffect(() => {
     resetPaginasTarjetas();
-  }, [fechaInicio, fechaFin, sedeId, salaId, letraId, resetPaginasTarjetas]);
+  }, [fechaInicio, fechaFin, sedeId, salaId, letraId, area, resetPaginasTarjetas]);
 
   useEffect(() => {
     if (!data) return;
@@ -348,7 +379,20 @@ function EstadisticasPanel({ token, sedes, salas }: { token: string; sedes: Sede
         <p className="mt-1 text-sm text-slate-500">Seguimiento operativo de Digiturno.</p>
       </div>
 
-      <div className="grid gap-3 rounded-2xl border border-gray-200 bg-white p-4 shadow-sm md:grid-cols-2 lg:grid-cols-5">
+      <div className="grid gap-3 rounded-2xl border border-gray-200 bg-white p-4 shadow-sm md:grid-cols-2 lg:grid-cols-6">
+        <label className="text-sm text-slate-600">
+          Área operativa
+          <CustomSelect
+            className="mt-1"
+            value={area}
+            options={[
+              { value: "todos", label: "Todos" },
+              { value: "facturacion", label: "Solo Facturación" },
+              { value: "autorizaciones", label: "Solo Autorizaciones" },
+            ]}
+            onChange={(v) => setArea(v as DigiturnoEstadisticasArea)}
+          />
+        </label>
         <label className="text-sm text-slate-600">
           Fecha inicio
           <input type="date" className={inputClass()} value={fechaInicio} onChange={(e) => setFechaInicio(e.target.value)} />
@@ -427,10 +471,18 @@ function EstadisticasPanel({ token, sedes, salas }: { token: string; sedes: Sede
             <KpiCard label="No presentados" value={data.total_no_presentado} />
             <KpiCard label="Anulados" value={data.total_anulados} />
           </div>
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-            <KpiCard label="Recepción → llamado fact." value={fmtMin(data.promedio_espera_recepcion_a_llamado_min)} />
-            <KpiCard label="Atención ventanilla" value={fmtMin(data.promedio_atencion_facturacion_min)} />
-            <KpiCard label="Fin fact. → llamado médico" value={fmtMin(data.promedio_espera_fact_a_medico_min)} />
+          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+            <KpiCard label="Recepción → llamado ventanilla" value={fmtMin(data.promedio_espera_recepcion_a_llamado_min)} />
+            {(area === "todos" || area === "facturacion") && (
+              <KpiCard label="Tiempo promedio Facturación" value={fmtMin(data.promedio_atencion_facturacion_min)} />
+            )}
+            {(area === "todos" || area === "autorizaciones") && (
+              <KpiCard
+                label="Tiempo promedio Autorizaciones"
+                value={fmtMin(data.promedio_atencion_autorizaciones_min ?? null)}
+              />
+            )}
+            <KpiCard label="Fin ventanilla → llamado médico" value={fmtMin(data.promedio_espera_fact_a_medico_min)} />
             <KpiCard label="Ciclo total paciente" value={fmtMin(data.promedio_ciclo_total_min)} />
           </div>
           <div className="grid gap-4 lg:grid-cols-2">
@@ -1192,6 +1244,8 @@ function VentanillasPanel({
   const [deleteTarget, setDeleteTarget] = useState<DigiturnoVentanilla | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [expandSalaPulse, setExpandSalaPulse] = useState<{ key: string } | null>(null);
+  const [autoModalVentanilla, setAutoModalVentanilla] = useState<DigiturnoVentanilla | null>(null);
+  const [savingLlamadoAuto, setSavingLlamadoAuto] = useState(false);
 
   const salasFiltradas = useMemo(
     () => (sedeId === "" ? salas : salas.filter((s) => s.sede_id === sedeId)),
@@ -1203,8 +1257,8 @@ function VentanillasPanel({
     [salas, modalSedeId],
   );
 
-  const reload = useCallback(async () => {
-    setListLoading(true);
+  const reload = useCallback(async (options?: { silent?: boolean }) => {
+    if (!options?.silent) setListLoading(true);
     try {
       const rows = await api.digiturno.listVentanillas(token, {
         sedeId: sedeId === "" ? undefined : sedeId,
@@ -1212,12 +1266,17 @@ function VentanillasPanel({
       });
       setItems(rows);
     } finally {
-      setListLoading(false);
+      if (!options?.silent) setListLoading(false);
     }
   }, [token, sedeId, salaId]);
 
   useEffect(() => {
     void reload();
+  }, [reload]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => void reload({ silent: true }), 12_000);
+    return () => window.clearInterval(id);
   }, [reload]);
 
   const onGestionarPiso = (nextSedeId: number, nextSalaId: number) => {
@@ -1300,6 +1359,37 @@ function VentanillasPanel({
             ? err.message
             : "Error";
       toast.error(msg);
+    }
+  };
+
+  const desactivarLlamadoAutomatico = async (v: DigiturnoVentanilla) => {
+    try {
+      await api.digiturno.patchVentanillaLlamadoAutomatico(token, v.id, {
+        llamado_automatico: false,
+        tiempo_espera_segundos: v.tiempo_espera_segundos ?? 15,
+      });
+      toast.success(`Llamado automático desactivado · Ventanilla ${v.numero}`);
+      await reload({ silent: true });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "No se pudo desactivar");
+    }
+  };
+
+  const guardarLlamadoAutomatico = async (tiempoEsperaSegundos: number) => {
+    if (!autoModalVentanilla) return;
+    setSavingLlamadoAuto(true);
+    try {
+      await api.digiturno.patchVentanillaLlamadoAutomatico(token, autoModalVentanilla.id, {
+        llamado_automatico: true,
+        tiempo_espera_segundos: tiempoEsperaSegundos,
+      });
+      toast.success(`Llamado automático activo · Ventanilla ${autoModalVentanilla.numero}`);
+      setAutoModalVentanilla(null);
+      await reload({ silent: true });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "No se pudo guardar");
+    } finally {
+      setSavingLlamadoAuto(false);
     }
   };
 
@@ -1387,10 +1477,23 @@ function VentanillasPanel({
           onGestionarPiso={onGestionarPiso}
           onEditVentanilla={openEditar}
           onDeleteVentanilla={setDeleteTarget}
+          onActivarLlamadoAutomatico={setAutoModalVentanilla}
+          onDesactivarLlamadoAutomatico={(v) => void desactivarLlamadoAutomatico(v)}
+          onEditarLlamadoAutomatico={setAutoModalVentanilla}
           onVerTodosLosPisos={() => setSalaId("")}
           expandSalaPulse={expandSalaPulse}
         />
       )}
+
+      <LlamadoAutomaticoVentanillaModal
+        open={autoModalVentanilla !== null}
+        ventanilla={autoModalVentanilla}
+        sedes={sedes}
+        salas={salas}
+        saving={savingLlamadoAuto}
+        onCancel={() => !savingLlamadoAuto && setAutoModalVentanilla(null)}
+        onSave={(seg) => void guardarLlamadoAutomatico(seg)}
+      />
 
       <Modal
         open={open}

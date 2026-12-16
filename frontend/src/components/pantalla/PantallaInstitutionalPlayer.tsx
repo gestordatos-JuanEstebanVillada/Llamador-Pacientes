@@ -51,11 +51,17 @@ export function PantallaInstitutionalPlayer({
   config,
   suspended = false,
   showLogo = true,
+  fillParent = false,
 }: {
   config: PantallaVideoConfig;
   suspended?: boolean;
   showLogo?: boolean;
+  /** Rellena un contenedor padre `aspect-video` (pantalla TV) sin segunda caja 16:9. */
+  fillParent?: boolean;
 }) {
+  const shellClass = fillParent
+    ? "relative h-full w-full overflow-hidden"
+    : "relative aspect-video w-full overflow-hidden bg-black";
   const videoRef = useRef<HTMLVideoElement>(null);
   const needsReloadRef = useRef(false);
   const reloadTimerRef = useRef<number | undefined>(undefined);
@@ -192,7 +198,7 @@ export function PantallaInstitutionalPlayer({
   if (youtubeId) {
     const embed = youtubeEmbedUrl(youtubeId);
     return (
-      <div className="relative aspect-video w-full overflow-hidden bg-black">
+      <div className={shellClass}>
         <iframe
           key={youtubeId}
           src={embed}
@@ -208,7 +214,7 @@ export function PantallaInstitutionalPlayer({
   const videoKey = `default:${config.actualizado_en}:${playbackSrc}`;
 
   return (
-    <div className="relative aspect-video w-full overflow-hidden bg-black">
+    <div className={shellClass}>
       {showLogo ? (
         <div
           className="pointer-events-none absolute inset-0 z-0 flex items-center justify-center"

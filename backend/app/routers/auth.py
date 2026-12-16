@@ -68,6 +68,7 @@ def _build_token_response(db: Session, user: Usuario) -> TokenResponse:
         username=user.username,
         medico_id=user.medico_id,
         medico_nombre=profile.medico_nombre,
+        modulos_permitidos=profile.modulos_permitidos,
     )
 
 

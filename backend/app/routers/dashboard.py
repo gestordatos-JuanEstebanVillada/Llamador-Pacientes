@@ -25,10 +25,12 @@ router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
 
 @router.get("/summary", response_model=DashboardSummaryOut)
 def dashboard_summary(
+    fecha_inicio: str | None = Query(None, description="YYYY-MM-DD inicio (Bogotá)"),
+    fecha_fin: str | None = Query(None, description="YYYY-MM-DD fin (Bogotá)"),
     db: Session = Depends(get_db),
     _: Usuario = Depends(require_admin_panel),
 ):
-    return build_dashboard_summary(db)
+    return build_dashboard_summary(db, fecha_inicio=fecha_inicio, fecha_fin=fecha_fin)
 
 
 @router.get("/flujo-por-hora", response_model=FlujoPorHoraOut)

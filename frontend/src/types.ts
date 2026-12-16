@@ -1,4 +1,11 @@
-export type Rol = "ADMIN" | "GESTOR" | "MEDICO" | "PANTALLA" | "RECEPCION" | "FACTURACION";
+export type Rol =
+  | "ADMIN"
+  | "GESTOR"
+  | "MEDICO"
+  | "PANTALLA"
+  | "RECEPCION"
+  | "FACTURACION"
+  | "AUTORIZACIONES";
 
 export type ModoVisualizacion = "LLAMADOR" | "DIGITURNO" | "AMBOS";
 
@@ -32,6 +39,7 @@ export interface TokenResponse {
   username: string;
   medico_id: number | null;
   medico_nombre?: string | null;
+  modulos_permitidos?: string[];
 }
 
 export interface CurrentCall {
@@ -91,6 +99,7 @@ export interface Usuario {
   activo: boolean;
   medico_nombre?: string | null;
   idemed?: string | null;
+  modulos_permitidos?: string[];
 }
 
 export interface DashboardMetrics {
@@ -115,6 +124,12 @@ export interface TopDoctorPoint {
 
 export interface DashboardSummary {
   fecha_referencia: string;
+  fecha_inicio: string;
+  fecha_fin: string;
+  fecha_hoy: string;
+  fecha_hoy_formateada: string;
+  llamadas_rango: number;
+  dias_rango: number;
   llamadas_hoy: number;
   llamadas_semana: number;
   pantallas_activas: number;
@@ -204,6 +219,7 @@ export interface PatientCallEvent {
   fecha_llamada: string;
   fecha_expiracion: string;
   play_audio?: boolean;
+  llamados_medicos?: LlamadoMedicoHistorial[];
 }
 
 export interface DigiturnoLlamadoEvent {
@@ -214,6 +230,7 @@ export interface DigiturnoLlamadoEvent {
   paciente_nombre: string | null;
   prioridad_nombre: string;
   fecha_expiracion_tv: string;
+  rol_llamado?: string | null;
   event_id?: string;
   timestamp?: number;
 }
@@ -251,7 +268,7 @@ export type ScreenWsMessage =
   | DigiturnoColaEvent
   | PantallaModoEvent
   | VideoConfigUpdatedEvent
-  | { type: "idle" }
+  | { type: "idle"; llamados_medicos?: LlamadoMedicoHistorial[] }
   | { type: "ping" }
   | { type: "pong" };
 
@@ -406,6 +423,14 @@ export interface DigiturnoVentanilla {
   descripcion?: string | null;
   activo: boolean;
   usuario_actual_username?: string | null;
+  ocupada?: boolean;
+  usuario_id?: number | null;
+  usuario_nombre?: string | null;
+  username?: string | null;
+  en_pausa?: boolean;
+  hora_conexion?: string | null;
+  llamado_automatico?: boolean;
+  tiempo_espera_segundos?: number;
 }
 
 export interface DigiturnoVentanillaDestino {
@@ -444,6 +469,9 @@ export interface DigiturnoTurno {
   fecha_inicio_fact?: string | null;
   fecha_fin_fact?: string | null;
   prioridad_nombre?: string;
+  prioridad_etiqueta?: string | null;
+  tiene_tiempo_limite?: boolean;
+  es_prioritaria?: boolean;
   letra?: string;
   nombre_eps?: string;
   ventanilla_numero?: string | null;
@@ -483,6 +511,16 @@ export interface PacienteDigiturnoConsulta {
   detalle_cita?: { hora?: string; estado?: string; nombre?: string } | null;
 }
 
+export interface LlamadoMedicoHistorial {
+  call_id: number;
+  paciente_nombre: string;
+  consultorio_numero: string;
+  sala_nombre: string;
+  sede_nombre: string;
+  fecha_llamada: string;
+  fecha_expiracion: string;
+}
+
 export interface PantallaDigiturnoEstado {
   modo_visualizacion: ModoVisualizacion;
   llamado_activo: {
@@ -492,6 +530,7 @@ export interface PantallaDigiturnoEstado {
     paciente_nombre: string | null;
     prioridad_nombre: string;
     fecha_expiracion_tv: string;
+    rol_llamado?: string | null;
   } | null;
   ultimos_llamados: {
     codigo_ficha: string;
@@ -501,6 +540,7 @@ export interface PantallaDigiturnoEstado {
     fecha_llamado_fact: string | null;
   }[];
   en_espera_count: number;
+  llamados_medicos?: LlamadoMedicoHistorial[];
 }
 
 export interface DigiturnoTrazabilidadKpis {
@@ -554,6 +594,9 @@ export interface DigiturnoTrazabilidadPaciente {
   recepcionista_nombre?: string | null;
   facturador_usuario?: string | null;
   facturador_nombre?: string | null;
+  facturador_rol?: string | null;
+  rol_atencion?: string | null;
+  flujo_rol?: string | null;
   consultorio_nombre?: string | null;
   hora_recepcion: string | null;
   hora_facturacion: string | null;
@@ -590,6 +633,8 @@ export interface FacturacionEstadoConexion {
   ventanilla_id: number | null;
   sede_id: number | null;
   sala_id: number | null;
+  llamado_automatico?: boolean;
+  tiempo_espera_segundos?: number;
 }
 
 export interface ProduccionFacturacionDesconexionDetalle {
@@ -704,9 +749,138 @@ export interface ProduccionFacturacionResponse {
   facturadores: ProduccionFacturacionFacturadorRow[];
 }
 
+export interface ProduccionAutValorDestacado {
+  valor: string | number | null;
+  override: boolean;
+}
+
+export interface ProduccionAutCatalogoLetraRow {
+  letra: string;
+  entidad?: string | null;
+  activa: boolean;
+  origen?: string | null;
+}
+
+export interface ProduccionAutKpis {
+  total_turnos_area: number;
+  total_turnos_usuario: number;
+  participacion_pct: number;
+  cumplimiento_meta: number;
+  turnos_pendientes_meta: number;
+  gestion_tiempos_30_min_pct: number;
+}
+
+export interface MiProduccionAutorizacionesResponse {
+  periodo: string;
+  fecha_inicio: string;
+  fecha_fin: string;
+  anio_mes: string;
+  usuario_id: number;
+  usuario_nombre?: string | null;
+  username?: string | null;
+  solo_lectura?: boolean;
+  kpis: ProduccionAutKpis & {
+    total_turnos_usuario_mes: number;
+    total_turnos_area_mes: number;
+    porcentaje_participacion: number;
+    promedio_minutos_atencion?: number | null;
+  };
+  datos_destacados: Record<string, ProduccionAutValorDestacado | number>;
+  config: ProduccionAutorizacionesResponse["config"];
+  turnos_por_dia: ProduccionAutorizacionesResponse["turnos_por_dia"];
+  turnos_por_mes: ProduccionAutorizacionesResponse["turnos_por_mes"];
+  letras_autorizaciones: ProduccionAutorizacionesResponse["letras_autorizaciones"];
+  rangos_tiempo: ProduccionAutorizacionesResponse["rangos_tiempo"];
+  dias_en_mes?: number;
+}
+
+export interface ProduccionAutorizacionesResponse {
+  fecha_inicio: string;
+  fecha_fin: string;
+  anio_mes: string;
+  mes_analisis: string;
+  usuario_id: number | null;
+  usuario_nombre: string | null;
+  kpis: ProduccionAutKpis;
+  datos_destacados: Record<string, ProduccionAutValorDestacado | number>;
+  config: {
+    dias_trabajo_presencial?: number;
+    cumplimiento_mensual_meta?: number;
+    meta_tiempos_gestion_sala_pct?: number;
+  };
+  dias_en_mes?: number;
+  turnos_por_dia: { dia: number; cantidad: number }[];
+  turnos_por_mes: { mes: number; mes_nombre: string; cantidad: number }[];
+  catalogo_letras?: ProduccionAutCatalogoLetraRow[];
+  letras_autorizaciones: {
+    letra_id?: number;
+    letra?: string;
+    significado_entidad?: string;
+    cantidad_turnos: number;
+    promedio_minutos_atencion?: number | null;
+  }[];
+  rangos_tiempo: {
+    rango: string;
+    rango_key: string;
+    cantidad: number;
+    porcentaje: number;
+    dentro_meta_30_min: boolean;
+  }[];
+  resumen_usuarios: {
+    usuario_id: number;
+    username: string;
+    nombre: string;
+    turnos_atendidos: number;
+    participacion_pct: number;
+    promedio_minutos_atencion?: number | null;
+    pct_cumplimiento_30_min: number;
+    turnos_cancelados: number;
+  }[];
+  operadores?: ProduccionFacturacionFacturadorRow[];
+  usuarios_disponibles: { usuario_id: number; username: string; nombre: string }[];
+}
+
+export interface PromedioEspecialidadResponse {
+  fecha_inicio: string;
+  fecha_fin: string;
+  sede_id: number | null;
+  kpis: {
+    total_fichas: number;
+    total_llamados: number;
+    llamados_ventanilla: number;
+    llamados_medico: number;
+    promedio_fichas_dia: number;
+    promedio_llamados_dia: number;
+    dias_rango: number;
+    dias_con_operacion: number;
+    especialidad_top_nombre: string | null;
+    especialidad_top_ideesp: string | null;
+    especialidad_top_promedio_fichas_dia: number | null;
+  };
+  especialidades: {
+    ideesp: string;
+    especialidad: string;
+    total_fichas: number;
+    total_llamados: number;
+    llamados_ventanilla: number;
+    llamados_medico: number;
+    promedio_fichas_dia: number;
+    promedio_llamados_dia: number;
+    promedio_fichas_dia_activo: number;
+    promedio_espera_min: number | null;
+    porcentaje_participacion: number;
+    detalle_diario: { fecha: string; fichas: number; llamados: number }[];
+  }[];
+  evolucion_diaria: { fecha: string; fichas: number; llamados: number }[];
+  catalogo_especialidades: { ideesp: string; especialidad: string }[];
+}
+
+export type DigiturnoEstadisticasArea = "todos" | "facturacion" | "autorizaciones";
+
 export interface DigiturnoEstadisticas {
   fecha_inicio: string;
   fecha_fin: string;
+  area?: DigiturnoEstadisticasArea;
   total_emitidos: number;
   total_facturados: number;
   total_medico: number;
@@ -714,6 +888,7 @@ export interface DigiturnoEstadisticas {
   total_anulados: number;
   promedio_espera_recepcion_a_llamado_min: number | null;
   promedio_atencion_facturacion_min: number | null;
+  promedio_atencion_autorizaciones_min?: number | null;
   promedio_espera_fact_a_medico_min: number | null;
   promedio_ciclo_total_min: number | null;
   por_letra: { etiqueta?: string; detalle?: string; total?: number }[];

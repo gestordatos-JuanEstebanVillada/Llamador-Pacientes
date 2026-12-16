@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.config import get_settings
 from app.models.entities import Consultorio, Llamada, Pantalla, Sala
 from app.services.digiturno_link import link_medico_call_finished
+from app.utils.timezone import day_bounds_utc_naive, today_bogota
 
 settings = get_settings()
 
@@ -163,6 +164,86 @@ def create_patient_call(
     for llamada_id in llamadas_finalizadas:
         link_medico_call_finished(db, llamada_id)
     return llamada
+
+
+def llamada_to_historial_dict(llamada: Llamada) -> dict:
+    consultorio = llamada.consultorio
+    sala = consultorio.sala if consultorio else None
+    sede = sala.sede if sala else None
+    return {
+        "call_id": llamada.id,
+        "paciente_nombre": llamada.paciente_nombre,
+        "consultorio_numero": consultorio.numero if consultorio else "",
+        "sala_nombre": sala.nombre if sala else "",
+        "sede_nombre": sede.nombre if sede else "",
+        "fecha_llamada": llamada.fecha_llamada,
+        "fecha_expiracion": llamada.fecha_expiracion,
+    }
+
+
+def historial_dict_to_ws_payload(item: dict) -> dict:
+    fl = item["fecha_llamada"]
+    fe = item["fecha_expiracion"]
+    return {
+        "type": "patient_call",
+        "call_id": item["call_id"],
+        "paciente_nombre": item["paciente_nombre"],
+        "consultorio_numero": item["consultorio_numero"],
+        "sala_nombre": item.get("sala_nombre") or "",
+        "sede_nombre": item.get("sede_nombre") or "",
+        "sala_id": item.get("sala_id"),
+        "fecha_llamada": fl.isoformat() if isinstance(fl, datetime) else fl,
+        "fecha_expiracion": fe.isoformat() if isinstance(fe, datetime) else fe,
+        "play_audio": False,
+    }
+
+
+def obtener_ultimos_llamados_medicos_sala(
+    db: Session,
+    sala_id: int,
+    limit: int = 30,
+) -> list[dict]:
+    """Llamados médicos del día (America/Bogota), más reciente primero, deduplicados por paciente+consultorio."""
+    day = today_bogota()
+    start_utc, end_utc = day_bounds_utc_naive(day)
+    fetch_limit = max(limit * 4, limit)
+    rows = (
+        db.query(Llamada)
+        .join(Consultorio, Llamada.consultorio_id == Consultorio.id)
+        .options(
+            joinedload(Llamada.consultorio).joinedload(Consultorio.sala).joinedload(Sala.sede),
+        )
+        .filter(
+            Consultorio.sala_id == sala_id,
+            Llamada.fecha_llamada >= start_utc,
+            Llamada.fecha_llamada < end_utc,
+        )
+        .order_by(Llamada.fecha_llamada.desc())
+        .limit(fetch_limit)
+        .all()
+    )
+    seen: set[str] = set()
+    out: list[dict] = []
+    for llamada in rows:
+        consultorio = llamada.consultorio
+        numero = (consultorio.numero if consultorio else "") or ""
+        nombre = (llamada.paciente_nombre or "").strip().upper()
+        dedupe_key = f"{nombre}|{str(numero).strip().upper()}"
+        if dedupe_key in seen:
+            continue
+        seen.add(dedupe_key)
+        out.append(llamada_to_historial_dict(llamada))
+        if len(out) >= limit:
+            break
+    return out
+
+
+def obtener_ultimos_llamados_medicos_sala_ws(
+    db: Session,
+    sala_id: int,
+    limit: int = 30,
+) -> list[dict]:
+    return [historial_dict_to_ws_payload(row) for row in obtener_ultimos_llamados_medicos_sala(db, sala_id, limit)]
 
 
 def call_to_ws_payload(llamada: Llamada) -> dict:

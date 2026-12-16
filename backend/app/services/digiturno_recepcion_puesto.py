@@ -368,7 +368,8 @@ def ocupar_recepcion_puesto(db: Session, recepcion_id: int, user_id: int) -> Dig
     from app.services import digiturno_service as svc
 
     _assert_recepcion_row(db.query(DigiturnoVentanilla).filter(DigiturnoVentanilla.id == recepcion_id).first())
-    return svc.ocupar_puesto(db, recepcion_id, user_id, expect="recepcion")
+    vent, _ = svc.ocupar_puesto(db, recepcion_id, user_id, expect="recepcion")
+    return vent
 
 
 def liberar_recepcion_puesto(db: Session, recepcion_id: int, user_id: int) -> DigiturnoVentanilla:

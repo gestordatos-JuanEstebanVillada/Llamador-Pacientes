@@ -38,7 +38,7 @@ export default function LoginPage() {
         setError("El servidor no devolvió el rol del usuario");
         return;
       }
-      navigate(routeAfterLogin(session.rol), { replace: true });
+      navigate(routeAfterLogin(session.rol, session.modulosPermitidos), { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Error al iniciar sesión");
     } finally {

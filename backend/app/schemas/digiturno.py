@@ -4,7 +4,7 @@ from datetime import date, datetime
 
 from pydantic import BaseModel, Field
 
-from app.schemas.common import ActiveBool
+from app.schemas.common import ActiveBool, LlamadoMedicoHistorialOut
 
 
 class PrioridadBase(BaseModel):
@@ -75,8 +75,21 @@ class VentanillaOut(VentanillaBase):
     id: int
     usuario_actual_username: str | None = None
     fecha_creacion: datetime | None = None
+    ocupada: bool = False
+    usuario_id: int | None = None
+    usuario_nombre: str | None = None
+    username: str | None = None
+    en_pausa: bool = False
+    hora_conexion: str | None = None
+    llamado_automatico: bool = False
+    tiempo_espera_segundos: int = 15
 
     model_config = {"from_attributes": True}
+
+
+class VentanillaLlamadoAutomaticoUpdate(BaseModel):
+    llamado_automatico: bool
+    tiempo_espera_segundos: int = Field(15, ge=3, le=7200)
 
 
 class TurnoCreate(BaseModel):
@@ -84,6 +97,7 @@ class TurnoCreate(BaseModel):
     sala_id: int
     letra_id: int
     prioridad_id: int
+    tiene_tiempo_limite: bool = False
     paciente_cedula: str = Field(..., min_length=1, max_length=50)
     paciente_nombre: str | None = Field(None, max_length=300)
     observaciones: str | None = Field(None, max_length=1000)
@@ -143,6 +157,8 @@ class FacturacionEstadoConexionOut(BaseModel):
     ventanilla_id: int | None = None
     sede_id: int | None = None
     sala_id: int | None = None
+    llamado_automatico: bool = False
+    tiempo_espera_segundos: int = 15
 
 
 class LiberarAtrapadosOut(BaseModel):
@@ -270,6 +286,9 @@ class TurnoOut(BaseModel):
     fecha_fin_fact: datetime | None = None
     fecha_expiracion_tv: datetime | None
     prioridad_nombre: str = ""
+    prioridad_etiqueta: str | None = None
+    tiene_tiempo_limite: bool = False
+    es_prioritaria: bool = False
     letra: str = ""
     nombre_eps: str = ""
     ventanilla_numero: str | None = None
@@ -337,6 +356,7 @@ class LlamadoActivoOut(BaseModel):
     paciente_nombre: str | None
     prioridad_nombre: str
     fecha_expiracion_tv: datetime
+    rol_llamado: str | None = None
 
 
 class UltimoLlamadoOut(BaseModel):
@@ -352,11 +372,13 @@ class PantallaDigiturnoEstadoOut(BaseModel):
     llamado_activo: LlamadoActivoOut | None
     ultimos_llamados: list[UltimoLlamadoOut]
     en_espera_count: int
+    llamados_medicos: list[LlamadoMedicoHistorialOut] = Field(default_factory=list)
 
 
 class EstadisticasDigiturnoOut(BaseModel):
     fecha_inicio: date
     fecha_fin: date
+    area: str = "todos"
     total_emitidos: int
     total_facturados: int
     total_medico: int
@@ -364,6 +386,7 @@ class EstadisticasDigiturnoOut(BaseModel):
     total_anulados: int
     promedio_espera_recepcion_a_llamado_min: float | None
     promedio_atencion_facturacion_min: float | None
+    promedio_atencion_autorizaciones_min: float | None = None
     promedio_espera_fact_a_medico_min: float | None
     promedio_ciclo_total_min: float | None
     por_letra: list[dict]

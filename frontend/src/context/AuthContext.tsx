@@ -26,12 +26,14 @@ interface AuthState {
   rol: Rol | null;
   medicoId: number | null;
   medicoNombre: string | null;
+  modulosPermitidos: string[];
 }
 
 interface AuthContextValue extends AuthState {
   login: (username: string, password: string) => Promise<AuthState>;
   logout: () => void;
   isAuthenticated: boolean;
+  syncModulosPermitidos: (mods: string[]) => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -40,18 +42,33 @@ function loadStored(): AuthState {
   try {
     const raw = loadAuthRaw();
     if (!raw) {
-      return { token: null, username: null, rol: null, medicoId: null, medicoNombre: null };
+      return {
+        token: null,
+        username: null,
+        rol: null,
+        medicoId: null,
+        medicoNombre: null,
+        modulosPermitidos: [],
+      };
     }
-    const parsed = JSON.parse(raw) as Partial<AuthState>;
+    const parsed = JSON.parse(raw) as Partial<AuthState> & { modulosPermitidos?: string[] };
     return {
       token: parsed.token ?? null,
       username: parsed.username ?? null,
       rol: parsed.rol ?? null,
       medicoId: parsed.medicoId ?? null,
       medicoNombre: parsed.medicoNombre ?? null,
+      modulosPermitidos: parsed.modulosPermitidos ?? [],
     };
   } catch {
-    return { token: null, username: null, rol: null, medicoId: null, medicoNombre: null };
+    return {
+      token: null,
+      username: null,
+      rol: null,
+      medicoId: null,
+      medicoNombre: null,
+      modulosPermitidos: [],
+    };
   }
 }
 
@@ -75,10 +92,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       rol: res.rol as Rol,
       medicoId: res.medico_id ?? null,
       medicoNombre: res.medico_nombre?.trim() || null,
+      modulosPermitidos: res.modulos_permitidos ?? (res.rol === "ADMIN" ? ["*"] : []),
     };
     saveAuthRaw(JSON.stringify(next));
     flushSync(() => setState(next));
     return next;
+  }, []);
+
+  const syncModulosPermitidos = useCallback((mods: string[]) => {
+    setState((prev) => {
+      const next = { ...prev, modulosPermitidos: mods };
+      saveAuthRaw(JSON.stringify(next));
+      return next;
+    });
   }, []);
 
   const logout = useCallback(() => {
@@ -106,6 +132,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       rol: null,
       medicoId: null,
       medicoNombre: null,
+      modulosPermitidos: [],
     });
   }, [state.rol, state.token, state.username]);
 
@@ -114,9 +141,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       ...state,
       login,
       logout,
+      syncModulosPermitidos,
       isAuthenticated: Boolean(state.token),
     }),
-    [state, login, logout],
+    [state, login, logout, syncModulosPermitidos],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -56,11 +56,14 @@ WITH trace AS (
         sal.NOMBRE AS sala_nombre,
         let.LETRA AS letra,
         let.NOMBRE_EPS AS eps_nombre,
-        pri.NOMBRE AS prioridad_nombre,
+        COALESCE(NULLIF(TRIM(t.PRIORIDAD_ETIQUETA), ''), pri.NOMBRE) AS prioridad_nombre,
+        NVL(t.TIENE_TIEMPO_LIMITE, 0) AS tiene_tiempo_limite,
         v.NUMERO AS ventanilla_numero,
         ur.USERNAME AS recepcionista_usuario,
         uf.USERNAME AS facturador_usuario,
+        UPPER(TRIM(uf.ROL)) AS facturador_rol,
         con.NUMERO AS consultorio_numero,
+        t.ESTADO AS turno_estado,
         COALESCE(t.MEDICO_ID, ll.MEDICO_ID) AS medico_id,
         m.NOMBRE AS medico_nombre,
         'PENDIENTE_MEDICO' AS estado_trazabilidad,
@@ -149,6 +152,9 @@ def _paciente_row_from_db(r: Any, idemed_map: dict[str, str]) -> dict[str, Any]:
             str(rec_user) if rec_user else None, idemed_map
         ),
         "facturador_usuario": fac_user,
+        "facturador_rol": (str(r.get("facturador_rol")).strip() if r.get("facturador_rol") else None),
+        "rol_atencion": r.get("rol_atencion"),
+        "flujo_rol": r.get("flujo_rol"),
         "facturador_nombre": _display_name_for_username(
             str(fac_user) if fac_user else None, idemed_map
         ),
@@ -187,8 +193,10 @@ def _resumen_desde_filas(
     fecha_fin: date,
 ) -> dict[str, Any]:
     total_fichas = len(rows)
-    atendidos = [r for r in rows if r.get("estado_trazabilidad") == "ATENDIDO_MEDICO"]
-    total_medico = len(atendidos)
+    from app.services.digiturno_trazabilidad_times import ESTADO_ATENDIDO_MEDICO
+
+    atendidos_medico = [r for r in rows if r.get("estado_trazabilidad") == ESTADO_ATENDIDO_MEDICO]
+    total_medico = len(atendidos_medico)
 
     por_dia_acc: dict[Any, list[dict[str, Any]]] = defaultdict(list)
     for r in rows:
@@ -197,7 +205,7 @@ def _resumen_desde_filas(
     por_dia = []
     for fecha in sorted(por_dia_acc.keys(), key=lambda x: str(x or "")):
         grp = por_dia_acc[fecha]
-        grp_at = [r for r in grp if r.get("estado_trazabilidad") == "ATENDIDO_MEDICO"]
+        grp_at = [r for r in grp if r.get("estado_trazabilidad") == ESTADO_ATENDIDO_MEDICO]
         por_dia.append(
             {
                 "fecha": fecha,
@@ -213,7 +221,7 @@ def _resumen_desde_filas(
         )
 
     med_groups: dict[tuple[int | None, str], list[dict[str, Any]]] = defaultdict(list)
-    for r in atendidos:
+    for r in atendidos_medico:
         if r.get("medico_id") is None:
             continue
         mid = int(r["medico_id"])
@@ -291,9 +299,11 @@ def _resumen_desde_filas(
                 [r.get("demora_recepcion_facturacion_seg") for r in rows]
             ),
             "promedio_facturacion_medico_seg": _avg_optional(
-                [r.get("demora_facturacion_medico_seg") for r in atendidos]
+                [r.get("demora_facturacion_medico_seg") for r in atendidos_medico]
             ),
-            "promedio_total_seg": _avg_optional([r.get("tiempo_total_seg") for r in atendidos]),
+            "promedio_total_seg": _avg_optional(
+                [r.get("tiempo_total_seg") for r in atendidos_medico]
+            ),
         },
         "por_dia": por_dia,
         "por_medico": por_medico,
@@ -371,7 +381,9 @@ def _enriquecer_nombres_filas(db: Session, rows: list[Any]) -> list[Any]:
 def _estado_y_medico_sql(estado: str) -> tuple[str, str]:
     estado_filter = ""
     if estado == "ATENDIDO_MEDICO":
-        estado_filter = "AND estado_trazabilidad = 'ATENDIDO_MEDICO'"
+        estado_filter = (
+            "AND estado_trazabilidad IN ('ATENDIDO_MEDICO', 'ATENDIDO_AUTORIZACIONES')"
+        )
     elif estado == "PENDIENTE_MEDICO":
         estado_filter = "AND estado_trazabilidad = 'PENDIENTE_MEDICO'"
     medico_filter = "AND (:medico_id IS NULL OR medico_id = :medico_id)"
@@ -420,7 +432,12 @@ def _filtrar_pacientes_en_memoria(
     if medico_id is not None:
         out = [p for p in out if p.get("medico_id") == medico_id]
     if estado == "ATENDIDO_MEDICO":
-        out = [p for p in out if p.get("estado_trazabilidad") == "ATENDIDO_MEDICO"]
+        out = [
+            p
+            for p in out
+            if p.get("estado_trazabilidad")
+            in ("ATENDIDO_MEDICO", "ATENDIDO_AUTORIZACIONES")
+        ]
     elif estado == "PENDIENTE_MEDICO":
         out = [p for p in out if p.get("estado_trazabilidad") == "PENDIENTE_MEDICO"]
 

@@ -1,7 +1,14 @@
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
+from app.auth.admin_modules import assert_gestor_api_access
+
+from app.auth.roles import (
+    FACTURACION_PANEL_ROLES,
+    FACTURACION_STAFF_ROLES,
+    es_rol_autorizaciones,
+)
 from app.auth.security import decode_access_token
 from app.database import get_db
 from app.models.entities import Usuario
@@ -31,12 +38,16 @@ def require_admin(user: Usuario = Depends(get_current_user)) -> Usuario:
     return user
 
 
-def require_admin_panel(user: Usuario = Depends(get_current_user)) -> Usuario:
+def require_admin_panel(
+    request: Request,
+    user: Usuario = Depends(get_current_user),
+) -> Usuario:
     if user.rol not in ("ADMIN", "GESTOR"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Se requiere rol ADMIN o GESTOR",
         )
+    assert_gestor_api_access(user, request.url.path)
     return user
 
 
@@ -73,6 +84,7 @@ def require_location_reader(user: Usuario = Depends(get_current_user)) -> Usuari
         "PANTALLA",
         "RECEPCION",
         "FACTURACION",
+        "AUTORIZACIONES",
     ):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Acceso denegado")
     return user
@@ -85,23 +97,39 @@ def require_recepcion(user: Usuario = Depends(get_current_user)) -> Usuario:
 
 
 def require_facturacion(user: Usuario = Depends(get_current_user)) -> Usuario:
-    if user.rol not in ("FACTURACION", "ADMIN"):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Se requiere rol FACTURACION")
-    return user
-
-
-def require_facturacion_or_recepcion(user: Usuario = Depends(get_current_user)) -> Usuario:
-    if user.rol not in ("FACTURACION", "RECEPCION", "ADMIN"):
+    if user.rol not in FACTURACION_PANEL_ROLES:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Se requiere rol FACTURACION o RECEPCION",
+            detail="Se requiere rol de panel de facturación",
         )
     return user
 
 
-def require_digiturno_catalog_write(user: Usuario = Depends(get_current_user)) -> Usuario:
+def require_autorizaciones(user: Usuario = Depends(get_current_user)) -> Usuario:
+    if not es_rol_autorizaciones(user.rol):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Se requiere rol AUTORIZACIONES",
+        )
+    return user
+
+
+def require_facturacion_or_recepcion(user: Usuario = Depends(get_current_user)) -> Usuario:
+    if user.rol not in (*FACTURACION_STAFF_ROLES, "RECEPCION", "ADMIN"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Se requiere rol FACTURACION, AUTORIZACIONES o RECEPCION",
+        )
+    return user
+
+
+def require_digiturno_catalog_write(
+    request: Request,
+    user: Usuario = Depends(get_current_user),
+) -> Usuario:
     if user.rol not in ("ADMIN", "GESTOR"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Se requiere rol ADMIN o GESTOR")
+    assert_gestor_api_access(user, request.url.path)
     return user
 
 
@@ -111,6 +139,7 @@ def require_digiturno_read(user: Usuario = Depends(get_current_user)) -> Usuario
         "GESTOR",
         "RECEPCION",
         "FACTURACION",
+        "AUTORIZACIONES",
         "PANTALLA",
     ):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Acceso denegado")

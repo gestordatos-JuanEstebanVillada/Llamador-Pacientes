@@ -54,6 +54,7 @@ class TrazabilidadPacienteRow(BaseModel):
     recepcionista_nombre: str | None = None
     facturador_usuario: str | None = None
     facturador_nombre: str | None = None
+    facturador_rol: str | None = None
     consultorio_nombre: str | None = None
     hora_recepcion: datetime | None
     hora_facturacion: datetime | None
@@ -68,6 +69,8 @@ class TrazabilidadPacienteRow(BaseModel):
     tiempo_total_ciclo_seg: int | None = None
     medico_id: int | None
     medico_nombre: str | None
+    rol_atencion: str | None = None
+    flujo_rol: str | None = None
     estado_trazabilidad: str
 
 
