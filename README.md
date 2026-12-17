@@ -58,26 +58,44 @@ Ajustar en `.env` en la raíz:
 | `TRAEFIK_ENTRYPOINT` | Entrypoint HTTPS (ej. `websecure`) |
 | `TRAEFIK_CERT_RESOLVER` | Solo si Traefik usa certresolver; ver nota abajo |
 
-**Certificados:** si Traefik ya asocia el certificado al dominio por configuración estática/file, las etiquetas `tls.certresolver` pueden no ser necesarias. Si usa ACME, descomente en `docker-compose.yml` la línea `traefik.http.routers.digiturno.tls.certresolver` y defina `TRAEFIK_CERT_RESOLVER` en `.env`.
+**Certificados:** si Traefik ya asocia el certificado al dominio por configuración estática/file, no hace falta `certresolver`. Si usa ACME, añada en `docker-compose.traefik.yml` la etiqueta `traefik.http.routers.digiturno.tls.certresolver` y defina `TRAEFIK_CERT_RESOLVER` en `.env`.
 
-### 3. Red Traefik
+### 3. Red Traefik (obligatorio antes del overlay)
 
-La red externa debe existir antes de levantar el stack:
+`CORS_ORIGINS` va en **`backend/.env`**, no en el `.env` de la raíz. El `.env` de la raíz solo controla Docker/Traefik (`TRAEFIK_NETWORK`, `APP_DOMAIN`, etc.).
+
+Descubrir el nombre de la red donde está Traefik:
 
 ```bash
-docker network ls | grep traefik
+docker ps --format "table {{.Names}}\t{{.Image}}" | grep -i traefik
+# Sustituya TRAEFIK por el nombre de su contenedor:
+docker inspect <nombre_contenedor_traefik> --format "{{range \$k,\$v := .NetworkSettings.Networks}}{{\$k}}{{\"\\n\"}}{{end}}"
 ```
 
-Si el nombre difiere, actualice `TRAEFIK_NETWORK` en `.env`.
+Copie uno de esos nombres a `.env`:
+
+```env
+TRAEFIK_NETWORK=traefik-public
+```
+
+Esa red **ya debe existir** (`docker network ls`). No invente `traefik` si en el servidor se llama distinto.
+
+### Error: `network traefik declared as external, but could not be found`
+
+1. Ejecute `docker network ls` y use el nombre real en `TRAEFIK_NETWORK`.
+2. Levante el stack con el overlay Traefik (no basta con `docker compose up` si antes fallaba la red).
+3. **No** cree una red vacía llamada `traefik` salvo que también conecte ahí el contenedor de Traefik:
+   ```bash
+   docker network connect <TRAEFIK_NETWORK> <contenedor_traefik>
+   ```
 
 ## Despliegue inicial
 
 Desde la raíz del repositorio en el servidor:
 
 ```bash
-docker compose pull   # si usa imágenes publicadas (opcional)
-docker compose build --no-cache
-docker compose up -d
+docker compose -f docker-compose.yml -f docker-compose.traefik.yml build --no-cache
+docker compose -f docker-compose.yml -f docker-compose.traefik.yml up -d
 ```
 
 Verificar:
@@ -102,21 +120,16 @@ WebSocket (desde el navegador): pantallas `/pantalla/view`, facturación y admin
 
 ```bash
 git pull
-docker compose build
-docker compose up -d
+docker compose -f docker-compose.yml -f docker-compose.traefik.yml build
+docker compose -f docker-compose.yml -f docker-compose.traefik.yml up -d
 docker compose ps
 ```
 
-Sin downtime mínimo: `docker compose up -d --build` recrea contenedores tras build.
-
 ## Prueba local con Docker (sin Traefik)
 
-Para exponer puertos en el equipo de desarrollo:
+Sin red externa (puertos 8527 / 3914):
 
 ```bash
-# Red externa vacía requerida por compose de producción (solo si no existe Traefik local)
-docker network create traefik 2>/dev/null || true
-
 docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 ```
 

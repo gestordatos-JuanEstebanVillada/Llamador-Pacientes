@@ -91,12 +91,10 @@ Resumen puertos (local)
 ================================================================================
 OPCIÓN B — DOCKER
 ================================================================================
-Producción (Traefik, sin puertos publicados): ver README.md en la raíz.
+Producción (Traefik): definir TRAEFIK_NETWORK en .env (nombre real: docker network ls)
+  docker compose -f docker-compose.yml -f docker-compose.traefik.yml up -d --build
 
-Prueba local con puertos:
-
-  cd "c:\Users\Liga Cancer\Desktop\Llamador"
-  docker network create traefik 2>nul
+Prueba local (sin Traefik):
   docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 
   Frontend: http://localhost:8527  (proxy /api y /ws al backend)
