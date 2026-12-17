@@ -89,28 +89,25 @@ Resumen puertos (local)
 
 
 ================================================================================
-OPCIÓN B — DOCKER (como en producción)
+OPCIÓN B — DOCKER
 ================================================================================
-Desde la raíz del proyecto (donde está docker-compose.yml):
+Producción (Traefik, sin puertos publicados): ver README.md en la raíz.
+
+Prueba local con puertos:
 
   cd "c:\Users\Liga Cancer\Desktop\Llamador"
-  docker compose up -d --build
+  docker network create traefik 2>nul
+  docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 
-Ver logs en vivo:
+  Frontend: http://localhost:8527  (proxy /api y /ws al backend)
+  Backend:  http://localhost:3914/api/health  (solo diagnóstico)
+
   docker compose logs -f
-
-Detener:
   docker compose down
 
-Puertos publicados
-------------------
-  Frontend (nginx):  http://localhost:8527
-  Backend directo:   http://localhost:3914
-  En uso normal abra solo http://localhost:8527 (nginx hace proxy a /api y /ws).
-
 Antes del primer arranque:
-  - Revise backend\.env (Oracle alcanzable desde el contenedor; IP/host correcto).
-  - Tras cambiar código: docker compose up -d --build
+  - backend\.env (copiar desde backend\env.example)
+  - Oracle alcanzable desde el contenedor backend
 
 
 ================================================================================

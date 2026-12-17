@@ -1,0 +1,195 @@
+# Digiturno / Llamador — despliegue en producción
+
+Aplicación **React (Vite)** + **FastAPI** para gestión de llamador, digiturno, pantallas y administración.
+
+- **Dominio objetivo:** [https://digiturno.laliga.org.co](https://digiturno.laliga.org.co)
+- **API y WebSockets:** rutas relativas `/api` y `/ws` (mismo origen; nginx hace proxy al backend).
+- **TLS:** lo termina **Traefik** ya instalado en el servidor (este repositorio no modifica la configuración global de Traefik).
+
+## Arquitectura Docker
+
+```
+Internet → Traefik (SSL) → frontend (nginx:80)
+                                ↓ red digiturno-internal
+                           backend (uvicorn:3914) → Oracle
+```
+
+| Componente | Redes | Puertos publicados |
+|------------|--------|-------------------|
+| `frontend` | `digiturno-internal`, `traefik-public` | ninguno (solo vía Traefik) |
+| `backend` | `digiturno-internal` | ninguno |
+
+## Requisitos previos en el servidor
+
+1. Docker Engine y Docker Compose plugin.
+2. Red Docker de Traefik **ya existente** (nombre habitual `traefik`; confirmar con `docker network ls`).
+3. Certificados / entrypoint TLS configurados en Traefik (p. ej. `websecure`).
+4. Conectividad desde el contenedor **backend** hacia Oracle (`SCSE_DB_*`).
+5. Esquema Oracle Digiturno aplicado una vez: `backend/sql/digiturno_oracle_schema.sql` (DDL manual, fuera del despliegue Docker).
+
+## Configuración antes del primer despliegue
+
+### 1. Variables del backend
+
+```bash
+cp backend/env.example backend/.env
+# Editar backend/.env con credenciales Oracle, JWT_SECRET, etc.
+```
+
+Producción recomendada:
+
+```env
+CORS_ORIGINS=https://digiturno.laliga.org.co
+JWT_SECRET=<secreto-largo-aleatorio>
+```
+
+### 2. Variables de Compose (Traefik / dominio)
+
+```bash
+cp compose.env.example .env
+```
+
+Ajustar en `.env` en la raíz:
+
+| Variable | Descripción |
+|----------|-------------|
+| `APP_DOMAIN` | `digiturno.laliga.org.co` |
+| `TRAEFIK_NETWORK` | Nombre exacto de la red Docker de Traefik |
+| `TRAEFIK_ENTRYPOINT` | Entrypoint HTTPS (ej. `websecure`) |
+| `TRAEFIK_CERT_RESOLVER` | Solo si Traefik usa certresolver; ver nota abajo |
+
+**Certificados:** si Traefik ya asocia el certificado al dominio por configuración estática/file, las etiquetas `tls.certresolver` pueden no ser necesarias. Si usa ACME, descomente en `docker-compose.yml` la línea `traefik.http.routers.digiturno.tls.certresolver` y defina `TRAEFIK_CERT_RESOLVER` en `.env`.
+
+### 3. Red Traefik
+
+La red externa debe existir antes de levantar el stack:
+
+```bash
+docker network ls | grep traefik
+```
+
+Si el nombre difiere, actualice `TRAEFIK_NETWORK` en `.env`.
+
+## Despliegue inicial
+
+Desde la raíz del repositorio en el servidor:
+
+```bash
+docker compose pull   # si usa imágenes publicadas (opcional)
+docker compose build --no-cache
+docker compose up -d
+```
+
+Verificar:
+
+```bash
+docker compose ps
+docker compose logs -f --tail=100
+```
+
+Comprobaciones HTTP (en el servidor o vía dominio):
+
+```bash
+curl -fsS https://digiturno.laliga.org.co/api/health
+# {"status":"ok"}
+
+curl -I https://digiturno.laliga.org.co/
+```
+
+WebSocket (desde el navegador): pantallas `/pantalla/view`, facturación y admin deben conectar a `wss://digiturno.laliga.org.co/ws/...` (mismo host que la SPA).
+
+## Actualización (nueva versión)
+
+```bash
+git pull
+docker compose build
+docker compose up -d
+docker compose ps
+```
+
+Sin downtime mínimo: `docker compose up -d --build` recrea contenedores tras build.
+
+## Prueba local con Docker (sin Traefik)
+
+Para exponer puertos en el equipo de desarrollo:
+
+```bash
+# Red externa vacía requerida por compose de producción (solo si no existe Traefik local)
+docker network create traefik 2>/dev/null || true
+
+docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
+```
+
+- Frontend: [http://localhost:8527](http://localhost:8527)  
+- Salud API vía nginx: [http://localhost:8527/api/health](http://localhost:8527/api/health)
+
+Las etiquetas Traefik en local no afectan si no hay router escuchando esa red.
+
+## Desarrollo sin Docker
+
+Ver `prender-servidor.txt` (Vite `:5173` + uvicorn `:3914` con proxy `/api` y `/ws`).
+
+## Volúmenes y datos locales del backend
+
+- Volumen `digiturno-backend-data` → `/app/data` (p. ej. `pantalla_video_config.json`).
+- Backup periódico del volumen si se personalizan videos de pantalla.
+
+```bash
+docker volume inspect digiturno_digiturno-backend-data
+```
+
+## Diagnóstico
+
+| Síntoma | Comando / acción |
+|--------|------------------|
+| Contenedor unhealthy | `docker compose ps` y `docker inspect digiturno-backend --format '{{json .State.Health}}'` |
+| Error Oracle | `docker compose logs backend` — revisar VPN/firewall y `SCSE_DB_*` |
+| 502 / API caída | `docker compose exec frontend curl -fsS http://backend:3914/api/health` |
+| WS no conecta | Traefik debe permitir Upgrade; nginx ya proxy `/ws/` con `Connection: upgrade` |
+| CORS en navegador | `CORS_ORIGINS` debe incluir `https://digiturno.laliga.org.co` |
+| Pantalla en blanco | `docker compose logs frontend`; revisar build `npm run build` |
+
+Logs en vivo:
+
+```bash
+docker compose logs -f backend
+docker compose logs -f frontend
+```
+
+Entrar al contenedor:
+
+```bash
+docker compose exec backend sh
+docker compose exec frontend sh
+```
+
+## Seguridad (resumen)
+
+- Sin publicación de puertos de `backend` ni `frontend` en compose de producción.
+- `backend/.env` y `.env` **no** deben subirse a git.
+- Usuario no root en imagen backend (`appuser`).
+- `security_opt: no-new-privileges` en servicios.
+- Uvicorn con `--proxy-headers` detrás de nginx/Traefik.
+- Mantener **1 worker** Uvicorn (`UVICORN_WORKERS=1`) por estado WebSocket en memoria (escalar horizontalmente requiere diseño adicional).
+
+## Pendiente de confirmar en el servidor (checklist)
+
+- [ ] Nombre exacto de la red Docker de Traefik (`TRAEFIK_NETWORK`).
+- [ ] Entrypoint HTTPS (`TRAEFIK_ENTRYPOINT`, p. ej. `websecure`).
+- [ ] ¿Certificado por file/config estática o `certresolver`? → ajustar labels en `docker-compose.yml`.
+- [ ] IP/hostname Oracle alcanzable **desde dentro** del contenedor backend.
+- [ ] Registro DNS `digiturno.laliga.org.co` apuntando al host donde corre Traefik.
+- [ ] `JWT_SECRET` y contraseñas Oracle provisionados de forma segura (secret manager / `.env` con permisos `600`).
+- [ ] Firewall: solo Traefik (80/443) expuesto al exterior.
+
+## Estructura de archivos de despliegue
+
+| Archivo | Uso |
+|---------|-----|
+| `docker-compose.yml` | Stack producción (Traefik + red interna) |
+| `docker-compose.local.yml` | Override con puertos 8527/3914 |
+| `compose.env.example` | Plantilla `.env` raíz |
+| `backend/env.example` | Plantilla `backend/.env` |
+| `frontend/Dockerfile` | Build multietapa + nginx |
+| `frontend/nginx.conf` | SPA + proxy `/api` y `/ws` |
+| `backend/Dockerfile` | FastAPI + uvicorn + healthcheck |

@@ -1,0 +1,12 @@
+# Desarrollo / prueba Docker en el equipo local (publica puertos).
+# Uso: docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
+
+services:
+  backend:
+    ports:
+      - "3914:3914"
+
+  frontend:
+    ports:
+      - "8527:80"
+    labels: []

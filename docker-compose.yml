@@ -1,30 +1,66 @@
+# Producción: Traefik termina TLS; solo el frontend se une a la red de Traefik.
+# Backend accesible únicamente desde la red interna (nginx → backend).
+
 services:
   backend:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    container_name: llamador-backend
-    ports:
-      - "3914:3914"
+    container_name: digiturno-backend
     env_file:
       - ./backend/.env
+    environment:
+      UVICORN_WORKERS: ${UVICORN_WORKERS:-1}
+    volumes:
+      - digiturno-backend-data:/app/data
     networks:
-      - llamador-net
+      - digiturno-internal
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3914/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
 
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
-    container_name: llamador-frontend
-    ports:
-      - "8527:80"
+    container_name: digiturno-frontend
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     networks:
-      - llamador-net
+      - digiturno-internal
+      - traefik-public
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=${TRAEFIK_NETWORK:-traefik}
+      - traefik.http.routers.digiturno.rule=Host(`${APP_DOMAIN:-digiturno.laliga.org.co}`)
+      - traefik.http.routers.digiturno.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}
+      - traefik.http.routers.digiturno.tls=true
+      - traefik.http.services.digiturno.loadbalancer.server.port=80
+      # Si el servidor usa un certresolver de Traefik, descomente y defina TRAEFIK_CERT_RESOLVER en .env:
+      # - traefik.http.routers.digiturno.tls.certresolver=${TRAEFIK_CERT_RESOLVER}
+
+volumes:
+  digiturno-backend-data:
 
 networks:
-  llamador-net:
+  digiturno-internal:
     driver: bridge
+  traefik-public:
+    external: true
+    name: ${TRAEFIK_NETWORK:-traefik}
