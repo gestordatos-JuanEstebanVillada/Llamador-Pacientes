@@ -19,6 +19,11 @@ class _WsMeta:
     sede_id: int | None
     role: Role
     last_seen: float
+    usuario_id: int | None = None
+    username: str | None = None
+    sala_nombre: str | None = None
+    sede_nombre: str | None = None
+    modo_pantalla: str | None = None
 
 
 class SalaConnectionManager:
@@ -46,6 +51,11 @@ class SalaConnectionManager:
         *,
         role: Role,
         sede_id: int | None = None,
+        usuario_id: int | None = None,
+        username: str | None = None,
+        sala_nombre: str | None = None,
+        sede_nombre: str | None = None,
+        modo_pantalla: str | None = None,
     ) -> None:
         await websocket.accept()
         now = time.monotonic()
@@ -57,7 +67,36 @@ class SalaConnectionManager:
                 sede_id=sede_id,
                 role=role,
                 last_seen=now,
+                usuario_id=usuario_id,
+                username=username,
+                sala_nombre=sala_nombre,
+                sede_nombre=sede_nombre,
+                modo_pantalla=modo_pantalla,
             )
+
+    def update_pantalla_presence(
+        self,
+        websocket: WebSocket,
+        *,
+        sede_id: int | None = None,
+        sede_nombre: str | None = None,
+        sala_nombre: str | None = None,
+        modo_pantalla: str | None = None,
+    ) -> _WsMeta | None:
+        wid = self._wid(websocket)
+        meta = self._meta.get(wid)
+        if not meta or meta.role != "PANTALLA":
+            return None
+        if sede_id is not None:
+            meta.sede_id = sede_id
+        if sede_nombre is not None:
+            meta.sede_nombre = sede_nombre
+        if sala_nombre is not None:
+            meta.sala_nombre = sala_nombre
+        if modo_pantalla is not None:
+            meta.modo_pantalla = modo_pantalla
+        meta.last_seen = time.monotonic()
+        return meta
 
     async def disconnect(self, sala_id: int, websocket: WebSocket) -> bool:
         """Elimina el socket. Devuelve True si era una pantalla de esa sala."""
@@ -161,8 +200,14 @@ class SalaConnectionManager:
         targets = await self._targets_for_role(sala_id, "PANTALLA", only_live_screens=True)
         await self._send_many(targets, message)
 
-    async def broadcast_all_live_screens(self, message: dict[str, Any]) -> None:
+    async def broadcast_all_live_screens(
+        self,
+        message: dict[str, Any],
+        *,
+        skip_usuario_ids: set[int] | None = None,
+    ) -> None:
         """Eventos globales de TV (ej. video institucional) a todas las pantallas activas."""
+        skip = skip_usuario_ids or set()
         now = time.monotonic()
         async with self._lock:
             targets: list[WebSocket] = []
@@ -172,8 +217,40 @@ class SalaConnectionManager:
                     continue
                 if not self._screen_alive(meta, now):
                     continue
+                if meta.usuario_id is not None and meta.usuario_id in skip:
+                    continue
                 targets.append(ws)
         await self._send_many(targets, message)
+
+    async def send_to_pantalla_usuario(self, usuario_id: int, message: dict[str, Any]) -> None:
+        now = time.monotonic()
+        async with self._lock:
+            targets: list[WebSocket] = []
+            for wid, ws in self._sockets.items():
+                meta = self._meta.get(wid)
+                if not meta or meta.role != "PANTALLA":
+                    continue
+                if meta.usuario_id != usuario_id:
+                    continue
+                if not self._screen_alive(meta, now):
+                    continue
+                targets.append(ws)
+        await self._send_many(targets, message)
+
+    def iter_live_pantalla_meta(self) -> list[_WsMeta]:
+        now = time.monotonic()
+        out: list[_WsMeta] = []
+        for meta in self._meta.values():
+            if meta.role == "PANTALLA" and self._screen_alive(meta, now) and meta.usuario_id:
+                out.append(meta)
+        return out
+
+    def find_disconnect_usuario_id(self, websocket: WebSocket) -> int | None:
+        wid = self._wid(websocket)
+        meta = self._meta.get(wid)
+        if meta and meta.role == "PANTALLA" and meta.usuario_id:
+            return meta.usuario_id
+        return None
 
     async def send_to_medicos(self, sala_id: int, message: dict[str, Any]) -> None:
         targets = await self._targets_for_role(sala_id, "MEDICO")

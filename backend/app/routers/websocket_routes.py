@@ -15,6 +15,13 @@ from app.services.call_service import (
 )
 from app.websocket.admin_presence_manager import admin_presence_manager
 from app.websocket.manager import sala_manager
+from app.websocket.pantalla_video_hub import pantalla_video_hub
+from app.utils.timezone import BOGOTA_TZ
+from datetime import datetime
+from app.models.entities import Sede
+from app.services import pantalla_video_service as pvs
+from app.services.pantalla_video_notify import notify_admin_pantalla_video_status
+from app.websocket.digiturno_ventanilla_presence import digiturno_ventanilla_presence
 from app.websocket.ws_utils import ClientDisconnected, ws_is_connected, ws_safe_send
 
 router = APIRouter(tags=["websocket"])
@@ -100,6 +107,15 @@ async def sala_websocket(
             return
 
         sede_id = sala.sede_id
+        sede_nombre: str | None = None
+        if sede_id:
+            sede = db.query(Sede).filter(Sede.id == sede_id).first()
+            if sede:
+                sede_nombre = sede.nombre
+        sala_nombre = sala.nombre
+        screen_user_id = user.id
+        screen_username = user.username
+        screen_rol = user.rol
         llamados_medicos = obtener_ultimos_llamados_medicos_sala_ws(db, sala_id, limit=30)
         current = get_current_call_for_sala(db, sala_id)
         if current:
@@ -121,8 +137,25 @@ async def sala_websocket(
             websocket,
             role="PANTALLA",
             sede_id=sede_id,
+            usuario_id=screen_user_id,
+            username=screen_username,
+            sala_nombre=sala_nombre,
+            sede_nombre=sede_nombre,
         )
         joined = True
+
+        pantalla_video_hub.mark_online(
+            screen_user_id,
+            username=screen_username,
+            rol=screen_rol,
+            sede_id=sede_id,
+            sede_nombre=sede_nombre,
+            sala_id=sala_id,
+            sala_nombre=sala_nombre,
+            modo_pantalla=None,
+            ultima_conexion=datetime.now(BOGOTA_TZ).isoformat(timespec="seconds"),
+        )
+        await notify_admin_pantalla_video_status()
 
         await _safe_broadcast_screen_status(sala_id)
 
@@ -146,6 +179,27 @@ async def sala_websocket(
                     sala_manager.touch_screen(websocket)
                     if not await ws_safe_send(websocket, json.dumps({"type": "pong"})):
                         break
+                if isinstance(parsed, dict) and parsed.get("type") == "pantalla_video_presence":
+                    meta = sala_manager.update_pantalla_presence(
+                        websocket,
+                        sede_id=parsed.get("sede_id"),
+                        sede_nombre=parsed.get("sede_nombre"),
+                        sala_nombre=parsed.get("sala_nombre"),
+                        modo_pantalla=parsed.get("modo_pantalla"),
+                    )
+                    if meta and meta.usuario_id and meta.username:
+                        pantalla_video_hub.mark_online(
+                            meta.usuario_id,
+                            username=meta.username,
+                            rol=screen_rol,
+                            sede_id=meta.sede_id,
+                            sede_nombre=meta.sede_nombre,
+                            sala_id=meta.sala_id,
+                            sala_nombre=meta.sala_nombre,
+                            modo_pantalla=meta.modo_pantalla,
+                            ultima_conexion=datetime.now(BOGOTA_TZ).isoformat(timespec="seconds"),
+                        )
+                        await notify_admin_pantalla_video_status()
     except WebSocketDisconnect:
         pass
     except _WS_GONE:
@@ -157,7 +211,11 @@ async def sala_websocket(
             ping_task.cancel()
         if joined:
             try:
+                uid = sala_manager.find_disconnect_usuario_id(websocket)
                 was_screen = await sala_manager.disconnect(sala_id, websocket)
+                if uid:
+                    pantalla_video_hub.mark_offline(uid)
+                    await notify_admin_pantalla_video_status()
                 if was_screen:
                     await _safe_broadcast_screen_status(sala_id)
             except Exception:
@@ -172,6 +230,7 @@ async def digiturno_sala_websocket(
 ):
     db: Session = SessionLocal()
     sede_id: int | None = None
+    operativo_user_id: int | None = None
     try:
         user = _authenticate_digiturno_operativo_token(token, db)
         if not user:
@@ -184,6 +243,7 @@ async def digiturno_sala_websocket(
             return
 
         sede_id = sala.sede_id
+        operativo_user_id = user.id
     finally:
         db.close()
 
@@ -195,8 +255,11 @@ async def digiturno_sala_websocket(
             websocket,
             role="OPERATIVO",
             sede_id=sede_id,
+            usuario_id=operativo_user_id,
         )
         joined = True
+        if operativo_user_id is not None:
+            digiturno_ventanilla_presence.register_connection(operativo_user_id)
 
         if not await ws_safe_send(
             websocket,
@@ -209,6 +272,8 @@ async def digiturno_sala_websocket(
         while ws_is_connected(websocket):
             msg = await websocket.receive_text()
             if msg.strip().lower() == "ping":
+                if operativo_user_id is not None:
+                    digiturno_ventanilla_presence.touch(operativo_user_id)
                 if not await ws_safe_send(websocket, json.dumps({"type": "pong"})):
                     break
             else:
@@ -217,8 +282,16 @@ async def digiturno_sala_websocket(
                 except json.JSONDecodeError:
                     continue
                 if isinstance(parsed, dict) and parsed.get("type") == "ping":
+                    if operativo_user_id is not None:
+                        digiturno_ventanilla_presence.touch(operativo_user_id)
                     if not await ws_safe_send(websocket, json.dumps({"type": "pong"})):
                         break
+                if (
+                    isinstance(parsed, dict)
+                    and parsed.get("type") == "ventanilla_presence_ping"
+                    and operativo_user_id is not None
+                ):
+                    digiturno_ventanilla_presence.touch(operativo_user_id)
     except WebSocketDisconnect:
         pass
     except _WS_GONE:
@@ -231,6 +304,8 @@ async def digiturno_sala_websocket(
                 await sala_manager.disconnect(sala_id, websocket)
             except Exception:
                 pass
+            if operativo_user_id is not None:
+                digiturno_ventanilla_presence.unregister_connection(operativo_user_id)
 
 
 @router.websocket("/ws/medicos/salas/{sala_id}")
@@ -299,6 +374,57 @@ async def medico_sala_websocket(
         if joined:
             try:
                 await sala_manager.disconnect(sala_id, websocket)
+            except Exception:
+                pass
+
+
+@router.websocket("/ws/admin/pantalla-video")
+async def admin_pantalla_video_websocket(
+    websocket: WebSocket,
+    token: str = Query(..., description="JWT de usuario ADMIN o GESTOR"),
+):
+    db: Session = SessionLocal()
+    try:
+        user = _authenticate_admin_panel_token(token, db)
+        if not user:
+            await websocket.close(code=4401)
+            return
+    finally:
+        db.close()
+
+    joined = False
+    ping_task: asyncio.Task | None = None
+    try:
+        await pantalla_video_hub.connect_admin(websocket)
+        joined = True
+        db2 = SessionLocal()
+        try:
+            for u in pvs.list_pantalla_usuarios(db2):
+                pantalla_video_hub.upsert_offline_user(u.id, u.username, u.rol)
+            snapshot = pvs.build_admin_snapshot(db2, live_presence=pantalla_video_hub.all_presence())
+        finally:
+            db2.close()
+        await ws_safe_send(
+            websocket,
+            json.dumps({"type": "pantalla_video_status", "data": snapshot}, default=str),
+        )
+
+        ping_task = asyncio.create_task(_ping_loop(websocket, settings.ws_ping_interval))
+        while ws_is_connected(websocket):
+            msg = await websocket.receive_text()
+            if msg.strip().lower() == "ping":
+                if not await ws_safe_send(websocket, json.dumps({"type": "pong"})):
+                    break
+    except WebSocketDisconnect:
+        pass
+    except _WS_GONE:
+        pass
+    finally:
+        if ping_task is not None:
+            ping_task.cancel()
+        if joined:
+            try:
+                await pantalla_video_hub.disconnect_admin(websocket)
             except Exception:
                 pass
 

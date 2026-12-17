@@ -148,6 +148,7 @@ _CATALOG_BY_KEY = {m.modulo_key: m for m in ADMIN_MODULE_CATALOG}
 # Prefijos API → claves de módulo (el GESTOR debe tener al menos una).
 _API_PREFIX_TO_MODULE_KEYS: list[tuple[str, frozenset[str]]] = [
     ("/api/admin/llamador/video", frozenset({"pantalla_video"})),
+    ("/api/admin/pantalla-video", frozenset({"pantalla_video"})),
     ("/api/admin/digiturno/trazabilidad/pacientes", frozenset({"trazabilidad-pacientes", "trazabilidad"})),
     ("/api/admin/digiturno/trazabilidad/resumen", frozenset({"trazabilidad-resumen", "trazabilidad"})),
     ("/api/admin/digiturno/trazabilidad", frozenset({"trazabilidad", "trazabilidad-resumen", "trazabilidad-pacientes"})),

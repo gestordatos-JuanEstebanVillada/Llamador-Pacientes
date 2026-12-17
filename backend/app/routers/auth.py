@@ -76,32 +76,44 @@ def _build_token_response(db: Session, user: Usuario) -> TokenResponse:
 async def login(request: Request, db: Session = Depends(get_db)):
     username, password = await _read_login_credentials(request)
     user = _authenticate_user(db, username, password)
-    liberar_todos_puestos_usuario(db, user.id)
+    liberadas = liberar_todos_puestos_usuario(db, user.id)
     await registrar_auditoria(
         db, user, "AUTH", "LOGIN", f"Inicio de sesión exitoso (usuario {user.username})"
     )
     db.commit()
+    if liberadas:
+        from app.services.digiturno_ventanilla_notify import notify_tras_liberar_usuario
+
+        await notify_tras_liberar_usuario(db, liberadas)
     return _build_token_response(db, user)
 
 
 @router.post("/login/json", response_model=TokenResponse, include_in_schema=False)
 async def login_json(body: LoginRequest, db: Session = Depends(get_db)):
     user = _authenticate_user(db, body.username, body.password)
-    liberar_todos_puestos_usuario(db, user.id)
+    liberadas = liberar_todos_puestos_usuario(db, user.id)
     await registrar_auditoria(
         db, user, "AUTH", "LOGIN", f"Inicio de sesión exitoso (usuario {user.username})"
     )
     db.commit()
+    if liberadas:
+        from app.services.digiturno_ventanilla_notify import notify_tras_liberar_usuario
+
+        await notify_tras_liberar_usuario(db, liberadas)
     return _build_token_response(db, user)
 
 
 @router.post("/logout", response_model=MessageOut)
 async def logout(user: Usuario = Depends(get_current_user), db: Session = Depends(get_db)):
-    liberar_todos_puestos_usuario(db, user.id)
+    liberadas = liberar_todos_puestos_usuario(db, user.id)
     await registrar_auditoria(
         db, user, "AUTH", "LOGOUT", f"Cierre de sesión (usuario {user.username})"
     )
     db.commit()
+    if liberadas:
+        from app.services.digiturno_ventanilla_notify import notify_tras_liberar_usuario
+
+        await notify_tras_liberar_usuario(db, liberadas)
     return MessageOut(message="Sesión cerrada")
 
 

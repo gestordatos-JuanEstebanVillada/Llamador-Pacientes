@@ -31,6 +31,8 @@ from app.routers import (
     websocket_routes,
 )
 from app.websocket.manager import sala_manager
+from app.websocket.digiturno_ventanilla_presence import digiturno_ventanilla_presence
+from app.services.digiturno_ventanilla_notify import release_user_ventanillas_presence
 
 settings = get_settings()
 
@@ -53,6 +55,7 @@ async def lifespan(_app: FastAPI):
     ensure_llamador_usuarios_modulos_permitidos()
     ensure_digiturno_prod_aut_config_table()
     ensure_digiturno_prod_aut_letras_table()
+    digiturno_ventanilla_presence.set_release_callback(release_user_ventanillas_presence)
     task = asyncio.create_task(_prune_stale_screens_loop())
     try:
         yield
@@ -82,6 +85,7 @@ app.include_router(salas_screen.router)
 app.include_router(pantallas.router)
 app.include_router(pantalla_video.public_router)
 app.include_router(pantalla_video.admin_router)
+app.include_router(pantalla_video.admin_v2_router)
 app.include_router(admin.router)
 app.include_router(dashboard.router)
 app.include_router(digiturno.router)

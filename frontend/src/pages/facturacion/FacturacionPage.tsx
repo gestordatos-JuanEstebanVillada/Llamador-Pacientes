@@ -599,9 +599,8 @@ export default function FacturacionPage() {
         | undefined;
       if (nav?.type === "reload") return;
 
-      const stored = loadFacturacionConfig();
       const session = loadStoredAuthSession();
-      if (!session?.token || !stored?.ventanillaId) return;
+      if (!session?.token) return;
       void fetch("/api/digiturno/facturacion/desconectar", {
         method: "POST",
         headers: { Authorization: `Bearer ${session.token}` },
@@ -722,10 +721,37 @@ export default function FacturacionPage() {
     void reloadCola();
   }, [isConfigured, reloadCola]);
 
+  const colaWsSalaId =
+    cfg?.salaId ?? (draftSalaId !== "" ? Number(draftSalaId) : null);
+
+  useEffect(() => {
+    if (!token || colaWsSalaId == null) return;
+    const resyncVentanillas = () => {
+      void fetchVentanillasForSala(colaWsSalaId);
+    };
+    const onVis = () => {
+      if (document.visibilityState === "visible") resyncVentanillas();
+    };
+    window.addEventListener("focus", resyncVentanillas);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.removeEventListener("focus", resyncVentanillas);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [token, colaWsSalaId, fetchVentanillasForSala]);
+
   const { status: colaWsStatus } = useDigiturnoColaWs(
-    isConfigured ? (cfg?.salaId ?? null) : null,
+    colaWsSalaId,
     token,
     (event) => {
+      if (event.type === "ventanillas_actualizadas") {
+        const salaObjetivo = event.sala_id ?? colaWsSalaId;
+        if (salaObjetivo != null) void fetchVentanillasForSala(Number(salaObjetivo));
+        return;
+      }
+
+      if (!isConfigured) return;
+
       const active = cfgRef.current;
       if (
         event.sede_id != null &&
@@ -778,7 +804,7 @@ export default function FacturacionPage() {
       if (modoDesconectadoRef.current) return;
       void reloadCola(event);
     },
-    isConfigured,
+    Boolean(token && colaWsSalaId),
   );
 
   const sincronizarEstadoConexion = useCallback(async () => {
@@ -1474,7 +1500,7 @@ export default function FacturacionPage() {
                   <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50/90 px-3 py-2 text-sm text-amber-950">
                     Esta ventanilla está ocupada por{" "}
                     <strong>{draftVentanillaSeleccionada.usuario_actual_username}</strong>. Al continuar,
-                    se cerrará su sesión y ingresarás tú a este puesto.
+                    se cerrará su sesión e ingresarás tú a este puesto.
                   </p>
                 )}
               </div>

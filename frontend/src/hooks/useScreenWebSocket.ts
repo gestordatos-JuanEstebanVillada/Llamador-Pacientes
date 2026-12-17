@@ -35,11 +35,23 @@ function currentCallToEvent(call: CurrentCall): PatientCallEvent {
   };
 }
 
+export type PantallaVideoPresenceMessage = {
+  type: "pantalla_video_presence";
+  usuario_id: number;
+  username: string;
+  sede_id?: number;
+  sede_nombre?: string;
+  sala_id: number;
+  sala_nombre?: string;
+  modo_pantalla?: string;
+};
+
 interface SalaWsOptions {
   salaId: number;
   token: string;
   enabled: boolean;
   sessionStartedAtMs: number;
+  screenPresence?: PantallaVideoPresenceMessage | null;
   onRegisterIncomingCall: (event: PatientCallEvent, fromHistorySync: boolean) => void;
   onHydrateLlamadosMedicos?: (
     items: Array<LlamadoMedicoHistorial | PatientCallEvent>,
@@ -60,6 +72,7 @@ export function useSalaWebSocket({
   onIdle,
   onAuxiliaryMessage,
   listenPatientCalls = true,
+  screenPresence = null,
 }: SalaWsOptions) {
   const [status, setStatus] = useState<"idle" | "connecting" | "connected" | "reconnecting">("idle");
   const [browserOnline, setBrowserOnline] = useState(
@@ -87,6 +100,18 @@ export function useSalaWebSocket({
   onAuxRef.current = onAuxiliaryMessage;
   const listenPatientCallsRef = useRef(listenPatientCalls);
   listenPatientCallsRef.current = listenPatientCalls;
+  const presenceRef = useRef(screenPresence);
+  presenceRef.current = screenPresence;
+
+  const sendPresence = useCallback((ws: WebSocket) => {
+    const payload = presenceRef.current;
+    if (!payload || ws.readyState !== WebSocket.OPEN) return;
+    try {
+      ws.send(JSON.stringify(payload));
+    } catch {
+      /* ignore */
+    }
+  }, []);
 
   const clearHeartbeat = useCallback(() => {
     if (heartbeatIntervalRef.current !== undefined) {
@@ -220,6 +245,7 @@ export function useSalaWebSocket({
         retryDelayMs = BACKOFF_INITIAL_MS;
         setStatus("connected");
         startHeartbeat(ws);
+        sendPresence(ws);
         void recoverPendingCalls();
       };
 
@@ -295,7 +321,14 @@ export function useSalaWebSocket({
       clearReconnectTimer();
       closeActiveSocket();
     };
-  }, [enabled, salaId, token, clearHeartbeat, clearReconnectTimer, closeActiveSocket]);
+  }, [enabled, salaId, token, clearHeartbeat, clearReconnectTimer, closeActiveSocket, sendPresence]);
+
+  useEffect(() => {
+    const ws = activeWsRef.current;
+    if (ws?.readyState === WebSocket.OPEN) {
+      sendPresence(ws);
+    }
+  }, [screenPresence, sendPresence]);
 
   return { status, browserOnline };
 }

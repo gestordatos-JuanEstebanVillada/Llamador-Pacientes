@@ -1,7 +1,10 @@
 {
-  "tipo": "default",
-  "url": "",
-  "youtube_id": "",
-  "nombre_archivo": "",
-  "actualizado_en": "2026-12-15T12:31:41-05:00"
+  "default_video": {
+    "tipo": "default",
+    "url": "",
+    "video_id": "",
+    "updated_at": "2026-12-17T10:52:12-05:00",
+    "updated_by": "MERCADEO"
+  },
+  "pantallas": {}
 }

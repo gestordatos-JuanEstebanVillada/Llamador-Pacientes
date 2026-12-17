@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 const FALLBACK_POLL_MS = 20_000;
+const PRESENCE_PING_MS = 10_000;
 const BACKOFF_INITIAL_MS = 1_500;
 const BACKOFF_MAX_MS = 15_000;
 
@@ -47,6 +48,7 @@ export function useDigiturnoColaWs(
     let ws: WebSocket | null = null;
     let reconnectTimer: number | null = null;
     let pollTimer: number | null = null;
+    let presenceTimer: number | null = null;
     let retryDelay = BACKOFF_INITIAL_MS;
 
     const clearReconnect = () => {
@@ -60,6 +62,13 @@ export function useDigiturnoColaWs(
       if (pollTimer != null) {
         window.clearInterval(pollTimer);
         pollTimer = null;
+      }
+    };
+
+    const clearPresencePing = () => {
+      if (presenceTimer != null) {
+        window.clearInterval(presenceTimer);
+        presenceTimer = null;
       }
     };
 
@@ -91,6 +100,12 @@ export function useDigiturnoColaWs(
         if (!isMounted) return;
         retryDelay = BACKOFF_INITIAL_MS;
         setStatus("open");
+        clearPresencePing();
+        presenceTimer = window.setInterval(() => {
+          if (ws?.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: "ventanilla_presence_ping" }));
+          }
+        }, PRESENCE_PING_MS);
       };
 
       ws.onmessage = (ev) => {
@@ -107,7 +122,8 @@ export function useDigiturnoColaWs(
             msg.type === "digiturno_cola_actualizada" ||
             msg.type === "digiturno_llamado" ||
             msg.type === "ventanilla_config_actualizada" ||
-            msg.type === "ventanilla_relevada"
+            msg.type === "ventanilla_relevada" ||
+            msg.type === "ventanillas_actualizadas"
           ) {
             onColaRef.current(msg);
           }
@@ -144,6 +160,7 @@ export function useDigiturnoColaWs(
         isMounted = false;
         clearReconnect();
         clearPoll();
+        clearPresencePing();
       };
     }
 
@@ -177,6 +194,7 @@ export function useDigiturnoColaWs(
       isMounted = false;
       clearReconnect();
       clearPoll();
+      clearPresencePing();
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("focus", onFocus);
       if (ws) {

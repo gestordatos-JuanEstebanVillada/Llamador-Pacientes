@@ -1482,7 +1482,7 @@ def ocupar_puesto(
     *,
     expect: PuestoKind,
     allow_takeover: bool = False,
-) -> tuple[DigiturnoVentanilla, int | None]:
+) -> tuple[DigiturnoVentanilla, int | None, list[int]]:
     vent = db.query(DigiturnoVentanilla).filter(DigiturnoVentanilla.id == ventanilla_id).first()
     if not vent or vent.activo != 1:
         raise ValueError(
@@ -1522,34 +1522,65 @@ def ocupar_puesto(
     db.commit()
     db.refresh(vent)
     _marcar_ventanilla_conectada(vent.id)
-    return vent, usuario_saliente_id
+    return vent, usuario_saliente_id, prev_ids
 
 
 def ocupar_ventanilla(
     db: Session, ventanilla_id: int, user_id: int
-) -> tuple[DigiturnoVentanilla, int | None]:
+) -> tuple[DigiturnoVentanilla, int | None, list[int]]:
     return ocupar_puesto(
         db, ventanilla_id, user_id, expect="facturacion", allow_takeover=True
     )
 
 
-def liberar_todos_puestos_usuario(db: Session, user_id: int) -> int:
+def liberar_todos_puestos_usuario(db: Session, user_id: int) -> list[tuple[int, int]]:
     """Libera ventanillas y puestos de recepción ocupados por el usuario (misma tabla)."""
     cerrar_pausas_usuario(db, None, user_id)
     ocupadas = (
-        db.query(DigiturnoVentanilla.id)
+        db.query(DigiturnoVentanilla.id, DigiturnoVentanilla.sala_id)
         .filter(DigiturnoVentanilla.usuario_actual_id == user_id)
         .all()
     )
-    count = (
+    liberadas = [(int(vid), int(sala_id)) for vid, sala_id in ocupadas]
+    if liberadas:
+        db.query(DigiturnoVentanilla).filter(DigiturnoVentanilla.usuario_actual_id == user_id).update(
+            {DigiturnoVentanilla.usuario_actual_id: None}
+        )
+        db.commit()
+        for vid, _ in liberadas:
+            _limpiar_ventanilla_conectada(vid)
+    return liberadas
+
+
+def purge_stale_ventanilla_occupations(db: Session) -> list[tuple[int, int]]:
+    """Libera puestos cuyo ocupante no tiene presencia WS viva ni heartbeat reciente."""
+    from app.websocket.digiturno_ventanilla_presence import digiturno_ventanilla_presence
+
+    rows = (
         db.query(DigiturnoVentanilla)
-        .filter(DigiturnoVentanilla.usuario_actual_id == user_id)
-        .update({DigiturnoVentanilla.usuario_actual_id: None})
+        .filter(DigiturnoVentanilla.usuario_actual_id.isnot(None))
+        .all()
     )
-    db.commit()
-    for (vid,) in ocupadas:
-        _limpiar_ventanilla_conectada(vid)
-    return count
+    liberadas: list[tuple[int, int]] = []
+    for vent in rows:
+        uid = vent.usuario_actual_id
+        if uid is None:
+            continue
+        if digiturno_ventanilla_presence.has_live_connection(uid):
+            continue
+        with _ocupacion_lock:
+            hora_dt = _ventanilla_conectada_desde.get(vent.id)
+        if hora_dt and (now_bogota() - hora_dt).total_seconds() < 20:
+            continue
+        if not digiturno_ventanilla_presence.is_user_stale(uid):
+            continue
+        cerrar_pausa_abierta(db, db.get(Usuario, uid), ventanilla_id=vent.id, motivo_cierre="presencia_expirada")
+        vent.usuario_actual_id = None
+        liberadas.append((vent.id, vent.sala_id))
+        _limpiar_ventanilla_conectada(vent.id)
+    if liberadas:
+        db.commit()
+    return liberadas
 
 
 def liberar_ventanilla(db: Session, ventanilla_id: int, user_id: int) -> DigiturnoVentanilla:

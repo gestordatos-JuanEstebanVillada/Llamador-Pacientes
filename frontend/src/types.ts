@@ -260,6 +260,45 @@ export interface PantallaVideoConfig {
 export interface VideoConfigUpdatedEvent {
   type: "VIDEO_CONFIG_UPDATED";
   data: PantallaVideoConfig;
+  scope?: "global" | "user";
+  target_usuario_id?: number | null;
+}
+
+export interface PantallaVideoDefaultAdmin {
+  tipo: PantallaVideoTipo;
+  url: string;
+  youtube_id: string;
+  nombre_archivo: string;
+  actualizado_en: string;
+  updated_at: string;
+  updated_by: string;
+}
+
+export interface PantallaVideoScreenRow {
+  usuario_id: number;
+  username: string;
+  rol: string;
+  en_linea: boolean;
+  sede_id: number | null;
+  sede_nombre: string | null;
+  sala_id: number | null;
+  sala_nombre: string | null;
+  modo_pantalla: string | null;
+  ultima_conexion: string | null;
+  es_personalizado: boolean;
+  video_efectivo: PantallaVideoConfig;
+  updated_at: string;
+}
+
+export interface PantallaVideoAdminState {
+  default_video: PantallaVideoDefaultAdmin;
+  pantallas: PantallaVideoScreenRow[];
+  resumen: {
+    total_pantallas: number;
+    en_linea: number;
+    con_video_personalizado: number;
+    usando_global: number;
+  };
 }
 
 export type ScreenWsMessage =

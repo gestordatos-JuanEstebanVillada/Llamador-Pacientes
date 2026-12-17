@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { Stethoscope } from "lucide-react";
@@ -15,7 +15,11 @@ import {
 } from "../../constants/storage";
 import { useAuth } from "../../context/AuthContext";
 import { api } from "../../lib/api";
-import { useCallExpiry, useSalaWebSocket } from "../../hooks/useScreenWebSocket";
+import {
+  useCallExpiry,
+  useSalaWebSocket,
+  type PantallaVideoPresenceMessage,
+} from "../../hooks/useScreenWebSocket";
 import { buildCanonicalCallKey } from "../../lib/incomingCallDedup";
 import {
   cancelPatientSpeech,
@@ -405,12 +409,16 @@ function MedicoLivePanel({
 function PantallaViewInner({
   cfg,
   token,
+  usuarioId,
+  username,
   visualMode,
   pantallaIdentificador,
   onVisualModeChange,
 }: {
   cfg: PantallaStoredConfig;
   token: string;
+  usuarioId: number;
+  username: string;
   visualMode: ModoVisualizacion;
   pantallaIdentificador: string;
   onVisualModeChange: (mode: ModoVisualizacion) => void;
@@ -814,14 +822,36 @@ function PantallaViewInner({
     return () => window.clearInterval(id);
   }, [refreshDigiturnoEstado]);
 
+  const loadVideoConfigMe = useCallback(() => {
+    void api.pantalla.getVideoConfigMe(token).then(setVideoConfig).catch(() => {});
+  }, [token]);
+
   useEffect(() => {
-    void api.pantalla.getVideoConfig().then(setVideoConfig).catch(() => {});
-  }, []);
+    loadVideoConfigMe();
+  }, [loadVideoConfigMe]);
+
+  const screenPresence = useMemo((): PantallaVideoPresenceMessage | null => {
+    if (!usuarioId || !username) return null;
+    return {
+      type: "pantalla_video_presence",
+      usuario_id: usuarioId,
+      username,
+      sede_id: cfg.sedeId,
+      sede_nombre: cfg.sedeNombre,
+      sala_id: cfg.salaId,
+      sala_nombre: cfg.salaNombre,
+      modo_pantalla: visualMode,
+    };
+  }, [usuarioId, username, cfg, visualMode]);
 
   const onAuxiliaryMessage = useCallback(
     (msg: ScreenWsMessage) => {
       if (msg.type === "VIDEO_CONFIG_UPDATED") {
-        setVideoConfig(msg.data);
+        const target = "target_usuario_id" in msg ? msg.target_usuario_id : null;
+        if (target != null && target !== usuarioId) {
+          return;
+        }
+        loadVideoConfigMe();
         return;
       }
       if (msg.type === "digiturno_cola_actualizada") {
@@ -843,7 +873,7 @@ function PantallaViewInner({
         }, DIGITURNO_SPOTLIGHT_MS);
       }
     },
-    [refreshDigiturnoEstado, triggerDigiturnoSpotlight, visualMode],
+    [refreshDigiturnoEstado, triggerDigiturnoSpotlight, visualMode, usuarioId, loadVideoConfigMe],
   );
 
   const { status, browserOnline } = useSalaWebSocket({
@@ -856,6 +886,7 @@ function PantallaViewInner({
     onIdle,
     onAuxiliaryMessage,
     listenPatientCalls: visualMode !== "DIGITURNO",
+    screenPresence,
   });
 
   const isMedicoCalling = visualMode !== "DIGITURNO" && mode === "calling" && Boolean(currentCall);
@@ -1095,7 +1126,8 @@ function ModoToolbar({
 }
 
 export default function PantallaViewPage() {
-  const { token, rol, isAuthenticated } = useAuth();
+  const { token, rol, username, isAuthenticated } = useAuth();
+  const [usuarioId, setUsuarioId] = useState<number | null>(null);
   const cfg = loadPantallaConfig();
   const [visualMode, setVisualMode] = useState<ModoVisualizacion>(() => {
     if (!cfg) return "LLAMADOR";
@@ -1107,6 +1139,13 @@ export default function PantallaViewPage() {
   });
 
   const pantallaIdentificador = cfg ? String(cfg.salaId) : "";
+
+  useEffect(() => {
+    if (!token) return;
+    void api.me(token)
+      .then((u) => setUsuarioId(u.id))
+      .catch(() => setUsuarioId(null));
+  }, [token]);
 
   const persistVisualMode = useCallback(
     (modo: ModoVisualizacion) => {
@@ -1124,11 +1163,20 @@ export default function PantallaViewPage() {
   if (!isAuthenticated || !token) return <Navigate to="/login" replace />;
   if (rol !== "PANTALLA" && rol !== "ADMIN") return <Navigate to="/login" replace />;
   if (!cfg) return <Navigate to="/pantalla/setup" replace />;
+  if (usuarioId == null || !username) {
+    return (
+      <div className="flex min-h-screen items-center justify-center text-sm text-slate-500">
+        Cargando sesión de pantalla…
+      </div>
+    );
+  }
 
   return (
     <PantallaViewInner
       cfg={cfg}
       token={token}
+      usuarioId={usuarioId}
+      username={username}
       visualMode={visualMode}
       pantallaIdentificador={pantallaIdentificador}
       onVisualModeChange={persistVisualMode}

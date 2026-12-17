@@ -67,6 +67,10 @@ export const api = {
   pantalla: {
     getVideoConfig: () =>
       apiFetch<import("../types").PantallaVideoConfig>("/api/pantalla/video-config"),
+    getVideoConfigMe: (token: string) =>
+      apiFetch<import("../types").PantallaVideoConfig>("/api/pantalla/video-config/me", {
+        headers: authHeaders(token),
+      }),
   },
 
   login: (username: string, password: string) =>
@@ -305,6 +309,41 @@ export const api = {
     deletePantalla: (token: string, id: number) =>
       apiFetch(`/api/admin/pantallas/${id}`, { method: "DELETE", headers: authHeaders(token) }),
 
+    getPantallaVideoAdmin: (token: string) =>
+      apiFetch<import("../types").PantallaVideoAdminState>("/api/admin/pantalla-video", {
+        headers: authHeaders(token),
+      }),
+
+    putPantallaVideoGlobal: (
+      token: string,
+      body: { url?: string; use_default?: boolean; limpiar_personalizados?: boolean },
+    ) =>
+      apiFetch<import("../types").PantallaVideoConfig>("/api/admin/pantalla-video/global", {
+        method: "PUT",
+        headers: authHeaders(token),
+        body: JSON.stringify(body),
+      }),
+
+    putPantallaVideoScreen: (
+      token: string,
+      usuarioId: number,
+      body: { url?: string; use_default?: boolean; inherit_global?: boolean },
+    ) =>
+      apiFetch<import("../types").PantallaVideoConfig>(
+        `/api/admin/pantalla-video/pantallas/${usuarioId}`,
+        {
+          method: "PUT",
+          headers: authHeaders(token),
+          body: JSON.stringify(body),
+        },
+      ),
+
+    clearPantallaVideoScreen: (token: string, usuarioId: number) =>
+      apiFetch<import("../types").PantallaVideoConfig>(
+        `/api/admin/pantalla-video/pantallas/${usuarioId}`,
+        { method: "DELETE", headers: authHeaders(token) },
+      ),
+
     setPantallaVideoYoutube: (token: string, url: string) =>
       apiFetch<import("../types").PantallaVideoConfig>("/api/admin/llamador/video/youtube", {
         method: "POST",
@@ -505,10 +544,11 @@ export const api = {
       if (params?.salaId != null) qs.set("sala_id", String(params.salaId));
       if (params?.sedeId != null) qs.set("sede_id", String(params.sedeId));
       if (params?.soloActivas) qs.set("solo_activas", "true");
+      qs.set("_t", String(Date.now()));
       const q = qs.toString();
       return apiFetch<import("../types").DigiturnoVentanilla[]>(
-        `/api/digiturno/ventanillas${q ? `?${q}` : ""}`,
-        { headers: authHeaders(token) },
+        `/api/digiturno/ventanillas?${q}`,
+        { headers: authHeaders(token), cache: "no-store" },
       );
     },
 

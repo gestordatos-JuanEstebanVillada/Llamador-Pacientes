@@ -1,6 +1,6 @@
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.auth.deps import (
@@ -464,14 +464,27 @@ async def delete_admin_letra(
     return await _delete_letra_handler(letra_id, db, user)
 
 
+def _set_no_cache_headers(response: Response) -> None:
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    response.headers["Pragma"] = "no-cache"
+    response.headers["Expires"] = "0"
+
+
 @router.get("/ventanillas", response_model=list[VentanillaOut])
-def get_ventanillas(
+async def get_ventanillas(
+    response: Response,
     sala_id: int | None = Query(None),
     sede_id: int | None = Query(None),
     solo_activas: bool | None = Query(None),
     db: Session = Depends(get_db),
     _: Usuario = Depends(require_digiturno_read),
 ):
+    from app.services.digiturno_ventanilla_notify import notify_tras_liberar_usuario
+
+    _set_no_cache_headers(response)
+    liberadas = svc.purge_stale_ventanilla_occupations(db)
+    if liberadas:
+        await notify_tras_liberar_usuario(db, liberadas)
     return svc.list_ventanillas(db, sala_id, sede_id, solo_activas)
 
 
@@ -647,14 +660,17 @@ def get_turnos_hoy(
 
 
 @router.post("/facturacion/desconectar", response_model=MessageOut)
-def post_facturacion_desconectar(
+async def post_facturacion_desconectar(
     db: Session = Depends(get_db),
     user: Usuario = Depends(require_facturacion),
 ):
     """Libera ventanillas del usuario (cierre de sesión, pestaña o login en otro dispositivo)."""
+    from app.services.digiturno_ventanilla_notify import notify_tras_liberar_usuario
+
     fac_conexion_svc.cerrar_pausas_usuario(db, user, user.id)
-    svc.liberar_todos_puestos_usuario(db, user.id)
-    db.commit()
+    liberadas = svc.liberar_todos_puestos_usuario(db, user.id)
+    if liberadas:
+        await notify_tras_liberar_usuario(db, liberadas)
     return MessageOut(message="Ventanilla liberada")
 
 
@@ -753,10 +769,14 @@ async def post_ocupar_ventanilla(
     db: Session = Depends(get_db),
     user: Usuario = Depends(require_facturacion),
 ):
+    from app.services.digiturno_ventanilla_notify import notify_ventanillas_por_ids
+
     try:
-        row, usuario_saliente_id = svc.ocupar_ventanilla(db, ventanilla_id, user.id)
+        row, usuario_saliente_id, prev_ids = svc.ocupar_ventanilla(db, ventanilla_id, user.id)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    ids_notify = set(prev_ids) | {row.id}
+    await notify_ventanillas_por_ids(db, list(ids_notify))
     if usuario_saliente_id is not None:
         await _notify_ventanilla_relevada(
             db, row, user=user, usuario_saliente_id=usuario_saliente_id
@@ -812,17 +832,20 @@ async def post_liberar_atrapado(
 
 
 @router.post("/ventanillas/{ventanilla_id}/liberar", response_model=VentanillaOut)
-def post_liberar_ventanilla(
+async def post_liberar_ventanilla(
     ventanilla_id: int,
     db: Session = Depends(get_db),
     user: Usuario = Depends(require_facturacion),
 ):
+    from app.services.digiturno_ventanilla_notify import notify_ventanilla_estado
+
     try:
         row = svc.liberar_ventanilla(db, ventanilla_id, user.id)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+    await notify_ventanilla_estado(db, row)
     return VentanillaOut(**svc.serializar_ventanilla_admin(db, row))
 
 
