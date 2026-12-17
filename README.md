@@ -83,7 +83,7 @@ Esa red **ya debe existir** (`docker network ls`). No invente `traefik` si en el
 ### Error: `network traefik declared as external, but could not be found`
 
 1. Ejecute `docker network ls` y use el nombre real en `TRAEFIK_NETWORK`.
-2. Levante el stack con el overlay Traefik (no basta con `docker compose up` si antes fallaba la red).
+2. Levante solo con `docker compose -f docker-compose.traefik.yml up -d` (la red externa es `traefik-public`, igual que seguimiento).
 3. **No** cree una red vacía llamada `traefik` salvo que también conecte ahí el contenedor de Traefik:
    ```bash
    docker network connect <TRAEFIK_NETWORK> <contenedor_traefik>
@@ -94,8 +94,8 @@ Esa red **ya debe existir** (`docker network ls`). No invente `traefik` si en el
 Desde la raíz del repositorio en el servidor:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.traefik.yml build --no-cache
-docker compose -f docker-compose.yml -f docker-compose.traefik.yml up -d
+docker compose -f docker-compose.traefik.yml build --no-cache
+docker compose -f docker-compose.traefik.yml up -d
 ```
 
 Verificar:
@@ -134,7 +134,7 @@ Un **404 de Traefik** (“page not found”) significa que **HTTPS llega a Traef
    ```
    Si no usa `websecure`, ajuste `TRAEFIK_ENTRYPOINT` en `.env` y recree el frontend:
    ```bash
-   docker compose -f docker-compose.yml -f docker-compose.traefik.yml up -d --force-recreate frontend
+   docker compose -f docker-compose.traefik.yml up -d --force-recreate frontend
    ```
 
 4. **Misma red que Traefik**:
@@ -155,9 +155,9 @@ WebSocket (desde el navegador): pantallas `/pantalla/view`, facturación y admin
 
 ```bash
 git pull
-docker compose -f docker-compose.yml -f docker-compose.traefik.yml build
-docker compose -f docker-compose.yml -f docker-compose.traefik.yml up -d
-docker compose ps
+docker compose -f docker-compose.traefik.yml build
+docker compose -f docker-compose.traefik.yml up -d
+docker compose -f docker-compose.traefik.yml ps
 ```
 
 ## Prueba local con Docker (sin Traefik)

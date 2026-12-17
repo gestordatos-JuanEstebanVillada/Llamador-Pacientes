@@ -91,8 +91,8 @@ Resumen puertos (local)
 ================================================================================
 OPCIÓN B — DOCKER
 ================================================================================
-Producción (Traefik): definir TRAEFIK_NETWORK en .env (nombre real: docker network ls)
-  docker compose -f docker-compose.yml -f docker-compose.traefik.yml up -d --build
+Producción (Traefik, red externa traefik-public):
+  docker compose -f docker-compose.traefik.yml up -d --build
 
 Prueba local (sin Traefik):
   docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build

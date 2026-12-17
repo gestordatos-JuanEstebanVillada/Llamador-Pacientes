@@ -1,37 +1,88 @@
-# Overlay Traefik: úsese solo si el contenedor de Traefik ya está en la misma red Docker.
-#
-#   docker compose -f docker-compose.yml -f docker-compose.traefik.yml up -d --build
-#
-# .env en la raíz (NO backend/.env):
-#   TRAEFIK_NETWORK=<nombre real>
-#   APP_DOMAIN=digiturno.laliga.org.co   # solo hostname, sin https://
-#   TRAEFIK_ENTRYPOINT=websecure
-#   TRAEFIK_HTTP_ENTRYPOINT=web
-
-services:
-  frontend:
-    networks:
-      - traefik-public
-    labels:
-      - traefik.enable=true
-      - traefik.docker.network=${TRAEFIK_NETWORK}
-      - "traefik.http.routers.${TRAEFIK_ROUTER_NAME:-llamador-digiturno}.rule=Host(`${APP_DOMAIN:-digiturno.laliga.org.co}`)"
-      - "traefik.http.routers.${TRAEFIK_ROUTER_NAME:-llamador-digiturno}.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}"
-      - "traefik.http.routers.${TRAEFIK_ROUTER_NAME:-llamador-digiturno}.tls=true"
-      - "traefik.http.routers.${TRAEFIK_ROUTER_NAME:-llamador-digiturno}.service=${TRAEFIK_ROUTER_NAME:-llamador-digiturno}"
-      - "traefik.http.routers.${TRAEFIK_ROUTER_NAME:-llamador-digiturno}.priority=${TRAEFIK_ROUTER_PRIORITY:-100}"
-      - "traefik.http.services.${TRAEFIK_ROUTER_NAME:-llamador-digiturno}.loadbalancer.server.port=80"
-      - "traefik.http.services.${TRAEFIK_ROUTER_NAME:-llamador-digiturno}.loadbalancer.passhostheader=true"
-      - "traefik.http.routers.${TRAEFIK_ROUTER_NAME:-llamador-digiturno}-http.rule=Host(`${APP_DOMAIN:-digiturno.laliga.org.co}`)"
-      - "traefik.http.routers.${TRAEFIK_ROUTER_NAME:-llamador-digiturno}-http.entrypoints=${TRAEFIK_HTTP_ENTRYPOINT:-web}"
-      - "traefik.http.routers.${TRAEFIK_ROUTER_NAME:-llamador-digiturno}-http.middlewares=${TRAEFIK_ROUTER_NAME:-llamador-digiturno}-redirecthttps"
-      - "traefik.http.middlewares.${TRAEFIK_ROUTER_NAME:-llamador-digiturno}-redirecthttps.redirectscheme.scheme=https"
-      - "traefik.http.middlewares.${TRAEFIK_ROUTER_NAME:-llamador-digiturno}-redirecthttps.redirectscheme.permanent=true"
-      # ACME: descomente si aplica
-      # - "traefik.http.routers.${TRAEFIK_ROUTER_NAME:-llamador-digiturno}.tls.certresolver=${TRAEFIK_CERT_RESOLVER}"
-
-networks:
-  traefik-public:
-    external: true
-    name: ${TRAEFIK_NETWORK}
-
+#
+# Prerrequisitos:
+#   - Traefik en /docker/traefik levantado
+#   - Red externa traefik-public creada
+#   - DNS: digiturno.laliga.org.co → IP del servidor
+#
+# Uso:
+#   docker compose -f docker-compose.traefik.yml build
+#   docker compose -f docker-compose.traefik.yml up -d
+#
+# Same-origin:
+#   https://digiturno.laliga.org.co/        → frontend (nginx :80)
+#   https://digiturno.laliga.org.co/api/... → API (uvicorn :3914)
+#   https://digiturno.laliga.org.co/ws/...  → WebSocket (uvicorn :3914)
+#   https://digiturno.laliga.org.co/api/health → health API
+#
+# TLS solo en Traefik. API/frontend sirven HTTP (sin certificados).
+# No publica puertos al host (80/443 son de Traefik).
+# Desarrollo local (puertos en el host): usar docker-compose.yml + docker-compose.local.yml.
+
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: digiturno-backend:latest
+    container_name: digiturno-backend
+    env_file:
+      - ./backend/.env
+    environment:
+      UVICORN_WORKERS: ${UVICORN_WORKERS:-1}
+    volumes:
+      - digiturno-backend-data:/app/data
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=traefik-public
+      - traefik.http.routers.digiturno-api.rule=Host(`digiturno.laliga.org.co`) && (PathPrefix(`/api`) || PathPrefix(`/ws`))
+      - traefik.http.routers.digiturno-api.entrypoints=websecure
+      - traefik.http.routers.digiturno-api.priority=100
+      - traefik.http.routers.digiturno-api.tls=true
+      - traefik.http.services.digiturno-api.loadbalancer.server.port=3914
+    networks:
+      - digiturno
+      - traefik-public
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3914/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    image: digiturno-frontend:latest
+    container_name: digiturno-frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=traefik-public
+      - traefik.http.routers.digiturno.rule=Host(`digiturno.laliga.org.co`)
+      - traefik.http.routers.digiturno.entrypoints=websecure
+      - traefik.http.routers.digiturno.priority=1
+      - traefik.http.routers.digiturno.tls=true
+      - traefik.http.services.digiturno.loadbalancer.server.port=80
+    networks:
+      - digiturno
+      - traefik-public
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+networks:
+  digiturno:
+    driver: bridge
+  traefik-public:
+    external: true
+
+volumes:
+  digiturno-backend-data:

@@ -1,6 +1,6 @@
 # Stack base: frontend + backend en red interna (sin exponer puertos).
-# Producción con Traefik:
-#   docker compose -f docker-compose.yml -f docker-compose.traefik.yml up -d --build
+# Producción con Traefik (archivo único, red traefik-public):
+#   docker compose -f docker-compose.traefik.yml up -d --build
 # Prueba local con puertos:
 #   docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 
