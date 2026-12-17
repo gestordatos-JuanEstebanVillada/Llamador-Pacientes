@@ -114,6 +114,41 @@ curl -fsS https://digiturno.laliga.org.co/api/health
 curl -I https://digiturno.laliga.org.co/
 ```
 
+### Error 404 en `https://digiturno.laliga.org.co/`
+
+Un **404 de Traefik** (“page not found”) significa que **HTTPS llega a Traefik pero ningún router coincide** (no suele ser nginx ni la SPA).
+
+1. **Confirmar que levantó con el overlay Traefik** (si no, el contenedor no tiene etiquetas):
+   ```bash
+   docker inspect digiturno-frontend --format '{{range $k,$v := .Config.Labels}}{{$k}}={{$v}}{{"\n"}}{{end}}' | grep traefik
+   ```
+   Debe aparecer `traefik.enable=true` y `traefik.http.routers.llamador-digiturno.rule=Host(\`digiturno.laliga.org.co\`)` (o su dominio).
+
+2. **`.env` de la raíz ≠ `backend/.env`**  
+   En la raíz solo: `TRAEFIK_NETWORK`, `APP_DOMAIN`, entrypoints.  
+   `APP_DOMAIN` debe ser **`digiturno.laliga.org.co`**, no `https://digiturno.laliga.org.co`.
+
+3. **Entrypoint HTTPS** (nombre en la config estática de Traefik):
+   ```bash
+   docker logs <contenedor_traefik> 2>&1 | tail -50
+   ```
+   Si no usa `websecure`, ajuste `TRAEFIK_ENTRYPOINT` en `.env` y recree el frontend:
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.traefik.yml up -d --force-recreate frontend
+   ```
+
+4. **Misma red que Traefik**:
+   ```bash
+   docker network inspect "$TRAEFIK_NETWORK" --format '{{range .Containers}}{{.Name}} {{end}}'
+   ```
+   Deben figurar **traefik** y **digiturno-frontend**.
+
+5. **Probar nginx sin Traefik** (solo en el servidor):
+   ```bash
+   docker run --rm --network "$TRAEFIK_NETWORK" curlimages/curl:8.5.0 -sI "http://digiturno-frontend/"
+   ```
+   Si aquí responde **200** pero el dominio público da 404, el fallo es **solo enrutamiento Traefik** (regla Host, entrypoint u otro router con más prioridad).
+
 WebSocket (desde el navegador): pantallas `/pantalla/view`, facturación y admin deben conectar a `wss://digiturno.laliga.org.co/ws/...` (mismo host que la SPA).
 
 ## Actualización (nueva versión)

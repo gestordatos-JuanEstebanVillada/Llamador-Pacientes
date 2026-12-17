@@ -1,23 +1,37 @@
-# Overlay Traefik: úsese solo si el contenedor de Traefik ya está en la misma red Docker.
-#
-#   docker compose -f docker-compose.yml -f docker-compose.traefik.yml up -d --build
-#
-# Antes: en .env de la raíz defina TRAEFIK_NETWORK con el nombre REAL de la red
-# (docker network ls  o  ver README «Red Traefik no encontrada»).
-
-services:
-  frontend:
-    networks:
-      - traefik-public
-    labels:
-      - traefik.enable=true
-      - traefik.docker.network=${TRAEFIK_NETWORK}
-      - traefik.http.routers.digiturno.rule=Host(`${APP_DOMAIN:-digiturno.laliga.org.co}`)
-      - traefik.http.routers.digiturno.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}
-      - traefik.http.routers.digiturno.tls=true
-      - traefik.http.services.digiturno.loadbalancer.server.port=80
-
-networks:
-  traefik-public:
-    external: true
-    name: ${TRAEFIK_NETWORK}
+# Overlay Traefik: úsese solo si el contenedor de Traefik ya está en la misma red Docker.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.traefik.yml up -d --build
+#
+# .env en la raíz (NO backend/.env):
+#   TRAEFIK_NETWORK=<nombre real>
+#   APP_DOMAIN=digiturno.laliga.org.co   # solo hostname, sin https://
+#   TRAEFIK_ENTRYPOINT=websecure
+#   TRAEFIK_HTTP_ENTRYPOINT=web
+
+services:
+  frontend:
+    networks:
+      - traefik-public
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=${TRAEFIK_NETWORK}
+      - "traefik.http.routers.${TRAEFIK_ROUTER_NAME:-llamador-digiturno}.rule=Host(`${APP_DOMAIN:-digiturno.laliga.org.co}`)"
+      - "traefik.http.routers.${TRAEFIK_ROUTER_NAME:-llamador-digiturno}.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}"
+      - "traefik.http.routers.${TRAEFIK_ROUTER_NAME:-llamador-digiturno}.tls=true"
+      - "traefik.http.routers.${TRAEFIK_ROUTER_NAME:-llamador-digiturno}.service=${TRAEFIK_ROUTER_NAME:-llamador-digiturno}"
+      - "traefik.http.routers.${TRAEFIK_ROUTER_NAME:-llamador-digiturno}.priority=${TRAEFIK_ROUTER_PRIORITY:-100}"
+      - "traefik.http.services.${TRAEFIK_ROUTER_NAME:-llamador-digiturno}.loadbalancer.server.port=80"
+      - "traefik.http.services.${TRAEFIK_ROUTER_NAME:-llamador-digiturno}.loadbalancer.passhostheader=true"
+      - "traefik.http.routers.${TRAEFIK_ROUTER_NAME:-llamador-digiturno}-http.rule=Host(`${APP_DOMAIN:-digiturno.laliga.org.co}`)"
+      - "traefik.http.routers.${TRAEFIK_ROUTER_NAME:-llamador-digiturno}-http.entrypoints=${TRAEFIK_HTTP_ENTRYPOINT:-web}"
+      - "traefik.http.routers.${TRAEFIK_ROUTER_NAME:-llamador-digiturno}-http.middlewares=${TRAEFIK_ROUTER_NAME:-llamador-digiturno}-redirecthttps"
+      - "traefik.http.middlewares.${TRAEFIK_ROUTER_NAME:-llamador-digiturno}-redirecthttps.redirectscheme.scheme=https"
+      - "traefik.http.middlewares.${TRAEFIK_ROUTER_NAME:-llamador-digiturno}-redirecthttps.redirectscheme.permanent=true"
+      # ACME: descomente si aplica
+      # - "traefik.http.routers.${TRAEFIK_ROUTER_NAME:-llamador-digiturno}.tls.certresolver=${TRAEFIK_CERT_RESOLVER}"
+
+networks:
+  traefik-public:
+    external: true
+    name: ${TRAEFIK_NETWORK}
+
