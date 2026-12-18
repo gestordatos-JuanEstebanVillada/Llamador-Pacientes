@@ -3,7 +3,12 @@ import * as XLSX from "xlsx";
 import { api } from "./api";
 import { formatDigiturnoDateTimeSecondsBogota } from "./dateBogota";
 import { formatDurationMinutesSeconds } from "./formatDuration";
-import { esAutorizacionesAtendido, etiquetaEstadoTrazabilidad } from "./trazabilidadEstado";
+import {
+  esAutorizacionesAtendido,
+  esOrigenOracleCitest,
+  etiquetaEstadoTrazabilidad,
+  etiquetaOrigenAtencionPaciente,
+} from "./trazabilidadEstado";
 import type { DigiturnoTrazabilidadPaciente } from "../types";
 
 const HEADERS = [
@@ -27,6 +32,11 @@ const HEADERS = [
   "Tiempo Fact. → Médico",
   "Tiempo Total",
   "Estado",
+  "ORIGEN ATENCIÓN",
+  "CITEST",
+  "HORA CITA (CITHOR)",
+  "DURACIÓN CITA (CITDUR)",
+  "AVISO BLINDAJE",
 ] as const;
 
 function fmtDt(iso: string | null | undefined): string {
@@ -83,9 +93,20 @@ export function trazabilidadPacienteToExcelRow(p: DigiturnoTrazabilidadPaciente)
       : fmtDur(p.demora_recepcion_facturacion_seg),
     Médico: autCerrado ? "No aplica" : (p.medico_nombre ?? ""),
     "Hora Llamado Médico": autCerrado ? "" : fmtDt(p.hora_llamado_medico),
-    "Tiempo Fact. → Médico": autCerrado ? "No aplica" : fmtDur(p.demora_facturacion_medico_seg),
-    "Tiempo Total": fmtDur(p.tiempo_total_seg),
+    "Tiempo Fact. → Médico": autCerrado
+      ? "No aplica"
+      : esOrigenOracleCitest(p.origen_atencion)
+        ? p.cithor_texto
+          ? `Cita: ${p.cithor_texto}`
+          : "Solo médico (sin hora)"
+        : fmtDur(p.demora_facturacion_medico_seg),
+    "Tiempo Total": esOrigenOracleCitest(p.origen_atencion) ? "" : fmtDur(p.tiempo_total_seg),
     Estado: estadoLabel(p.estado_trazabilidad),
+    "ORIGEN ATENCIÓN": etiquetaOrigenAtencionPaciente(p.origen_atencion),
+    CITEST: p.citest ?? "",
+    "HORA CITA (CITHOR)": p.cithor_texto ?? "",
+    "DURACIÓN CITA (CITDUR)": p.citdur_texto ?? "",
+    "AVISO BLINDAJE": p.aviso_blindaje ?? "",
   };
 }
 

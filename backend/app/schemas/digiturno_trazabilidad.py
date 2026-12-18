@@ -72,6 +72,11 @@ class TrazabilidadPacienteRow(BaseModel):
     rol_atencion: str | None = None
     flujo_rol: str | None = None
     estado_trazabilidad: str
+    origen_atencion: str | None = None
+    citest: str | None = None
+    cithor_texto: str | None = None
+    citdur_texto: str | None = None
+    aviso_blindaje: str | None = None
 
 
 class TrazabilidadPacientesPorCedulaOut(BaseModel):

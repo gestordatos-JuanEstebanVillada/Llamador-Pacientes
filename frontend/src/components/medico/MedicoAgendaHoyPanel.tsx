@@ -1,11 +1,21 @@
-import { useCallback, useEffect, useState } from "react";
-import { ChevronDown, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChevronDown, RefreshCw, Search, X } from "lucide-react";
 
 import { AdminLoader } from "../admin/AdminLoader";
 import { loadStoredAuthSession } from "../../constants/storage";
 import { api } from "../../lib/api";
 import { formatLongDateFromIso } from "../../lib/dateBogota";
+import { normalizeSearchField } from "../../lib/searchText";
 import type { CitasHoy } from "../../types";
+
+function nombreCoincideBusquedaPaciente(nombre: string | null | undefined, rawQuery: string): boolean {
+  const query = rawQuery.trim();
+  if (!query) return true;
+  const normNombre = normalizeSearchField(nombre ?? "");
+  const tokens = normalizeSearchField(query).split(" ").filter(Boolean);
+  if (tokens.length === 0) return true;
+  return tokens.every((token) => normNombre.includes(token));
+}
 
 function estadoLabel(citest: string): string {
   if (citest === "T") return "En turno";
@@ -52,6 +62,8 @@ export function MedicoAgendaHoyPanel({
   const [data, setData] = useState<CitasHoy | null>(null);
   const [loading, setLoading] = useState(fetchEnabled);
   const [error, setError] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const tableScrollRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
     if (!fetchEnabled) {
@@ -105,6 +117,18 @@ export function MedicoAgendaHoyPanel({
 
   const totalCitas = data?.data.length ?? 0;
   const fechaLabel = data?.fecha ? formatLongDateFromIso(data.fecha) : "";
+
+  const citasFiltradas = useMemo(() => {
+    if (!data?.data.length) return [];
+    return data.data.filter((row) => nombreCoincideBusquedaPaciente(row.nombre, searchQuery));
+  }, [data, searchQuery]);
+
+  const busquedaActiva = searchQuery.trim().length > 0;
+
+  useEffect(() => {
+    const el = tableScrollRef.current;
+    if (el) el.scrollTop = 0;
+  }, [searchQuery]);
 
   const badgeTotal =
     loading && !data ? "…" : fetchEnabled ? String(totalCitas) : "—";
@@ -184,46 +208,101 @@ export function MedicoAgendaHoyPanel({
           {fetchEnabled && !loading && data && data.data.length > 0 && (
             <>
               {fechaLabel && <p className="text-xs text-gray-500 mb-3">{fechaLabel} · Colombia</p>}
-              <div className="max-h-[520px] overflow-y-auto rounded-lg border border-gray-100">
-                <table className="w-full text-sm">
-                  <thead className="sticky top-0 bg-slate-50 text-slate-600 z-[1]">
-                    <tr>
-                      <th className="text-left px-3 py-2.5 font-medium">Hora</th>
-                      <th className="text-left px-3 py-2.5 font-medium">Paciente</th>
-                      <th className="text-left px-3 py-2.5 font-medium">Estado</th>
-                    </tr>
-                  </thead>
-                  <tbody className="text-slate-800">
-                    {data.data.map((row, idx) => (
-                      <tr key={`${row.citcar ?? idx}-${row.hora}-${idx}`} className="border-t border-gray-100">
-                        <td className="px-3 py-2.5 tabular-nums whitespace-nowrap">{row.hora}</td>
-                        <td className="px-3 py-2.5">
-                          {onSelectPatient && row.nombre ? (
-                            <button
-                              type="button"
-                              onClick={() => onSelectPatient(row.nombre)}
-                              className="text-left font-medium text-rose-700 hover:text-rose-800 hover:underline"
-                              title="Usar este nombre para llamar"
-                            >
-                              {row.nombre}
-                            </button>
-                          ) : (
-                            <span className="font-medium">{row.nombre || "—"}</span>
-                          )}
-                        </td>
-                        <td className="px-3 py-2.5">
-                          <span className="inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
-                            {estadoLabel(row.citest)}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              <div className="relative mb-3 w-full min-w-0">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                  aria-hidden
+                />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      setSearchQuery("");
+                    }
+                  }}
+                  placeholder="Buscar paciente por nombre..."
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="h-10 w-full min-w-0 rounded-xl border border-gray-200 bg-white py-2 pl-9 pr-9 text-sm shadow-sm focus:border-rose-300 focus:outline-none focus:ring-2 focus:ring-rose-100"
+                  aria-label="Buscar paciente por nombre"
+                />
+                {busquedaActiva && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery("")}
+                    className="search-clear-btn"
+                    aria-label="Limpiar búsqueda"
+                  >
+                    <X className="h-4 w-4" aria-hidden />
+                  </button>
+                )}
               </div>
-              {onSelectPatient && (
-                <p className="mt-3 text-xs text-slate-500">Toque un nombre para copiarlo al campo de llamada.</p>
-              )}
+              <div
+                ref={tableScrollRef}
+                className="max-h-[520px] overflow-x-auto overflow-y-auto rounded-lg border border-gray-100"
+              >
+                {busquedaActiva && citasFiltradas.length === 0 ? (
+                  <div className="flex flex-col items-center gap-3 px-4 py-10 text-center">
+                    <p className="text-sm text-slate-600">
+                      No se encontraron pacientes para &quot;{searchQuery.trim()}&quot;
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery("")}
+                      className="rounded-lg border border-gray-200 px-3 py-1.5 text-sm font-medium text-rose-700 hover:bg-rose-50 focus:outline-none focus:ring-2 focus:ring-rose-100"
+                    >
+                      Limpiar búsqueda
+                    </button>
+                  </div>
+                ) : (
+                  <table className="w-full min-w-[280px] text-sm">
+                    <thead className="sticky top-0 z-[1] bg-slate-50 text-slate-600">
+                      <tr>
+                        <th className="px-3 py-2.5 text-left font-medium">Hora</th>
+                        <th className="px-3 py-2.5 text-left font-medium">Paciente</th>
+                        <th className="px-3 py-2.5 text-left font-medium">Estado</th>
+                      </tr>
+                    </thead>
+                    <tbody className="text-slate-800">
+                      {citasFiltradas.map((row, idx) => (
+                        <tr key={`${row.citcar ?? idx}-${row.hora}-${idx}`} className="border-t border-gray-100">
+                          <td className="whitespace-nowrap px-3 py-2.5 tabular-nums">{row.hora}</td>
+                          <td className="px-3 py-2.5">
+                            {onSelectPatient && row.nombre ? (
+                              <button
+                                type="button"
+                                onClick={() => onSelectPatient(row.nombre)}
+                                className="text-left font-medium text-rose-700 hover:text-rose-800 hover:underline focus:outline-none focus:ring-2 focus:ring-rose-100"
+                                title="Usar este nombre para llamar"
+                              >
+                                {row.nombre}
+                              </button>
+                            ) : (
+                              <span className="font-medium">{row.nombre || "—"}</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <span className="inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
+                              {estadoLabel(row.citest)}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
+                {onSelectPatient && <span>Toque un nombre para copiarlo al campo de llamada.</span>}
+                {busquedaActiva && citasFiltradas.length > 0 && (
+                  <span className="font-medium text-slate-600">
+                    {citasFiltradas.length} de {totalCitas} coincidencias
+                  </span>
+                )}
+              </div>
             </>
           )}
         </div>

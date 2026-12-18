@@ -7,6 +7,8 @@ import { formatDurationMinutesSeconds } from "../../../lib/formatDuration";
 import { downloadTrazabilidadPacienteModalExcel } from "../../../lib/trazabilidadPacientesExcel";
 import {
   esAutorizacionesAtendido,
+  esOrigenLlamadorManual,
+  esOrigenOracleCitest,
   TRAZABILIDAD_ATENDIDO_MEDICO,
   TRAZABILIDAD_PENDIENTE_MEDICO,
 } from "../../../lib/trazabilidadEstado";
@@ -197,10 +199,12 @@ export function TrazabilidadPacienteDetalleModal({
           : []),
       ],
     },
-    ...(!cicloAutorizaciones
+    ...(!cicloAutorizaciones && !esOrigenOracleCitest(p.origen_atencion)
       ? [
           {
-            title: "Llamado y Atención Médica",
+            title: esOrigenLlamadorManual(p.origen_atencion)
+              ? "Llamado y Atención Médica (nombre manual)"
+              : "Llamado y Atención Médica",
             time: p.hora_llamado_medico ? fmtDt(p.hora_llamado_medico) : "Pendiente de llamado",
             detail: [
               p.medico_nombre ? `Médico: ${p.medico_nombre}` : "Médico no asignado",
@@ -335,7 +339,43 @@ export function TrazabilidadPacienteDetalleModal({
               </dl>
             </article>
 
-            {!cicloAutorizaciones ? (
+            {!cicloAutorizaciones && esOrigenOracleCitest(p.origen_atencion) ? (
+              <article className="rounded-xl border border-teal-200 bg-teal-50/60 p-3 sm:col-span-2">
+                <h3 className="text-xs font-bold uppercase tracking-wide text-teal-900">
+                  Respaldo desde agenda Oracle (sin cruce en Llamador)
+                </h3>
+                <p className="mt-2 text-sm text-teal-900/90">
+                  No se encontró registro de este paciente en el Llamador. Se blindó con CNCIT para identificar al
+                  médico tratante.
+                </p>
+                <dl className="mt-3 grid gap-2 text-sm text-slate-800 sm:grid-cols-2">
+                  <div>
+                    <dt className="text-xs text-teal-800/80">Médico</dt>
+                    <dd className="font-semibold">{p.medico_nombre ?? "—"}</dd>
+                  </div>
+                  {p.citest ? (
+                    <div>
+                      <dt className="text-xs text-teal-800/80">Estado cita</dt>
+                      <dd>CITEST: {p.citest}</dd>
+                    </div>
+                  ) : null}
+                  {p.cithor_texto ? (
+                    <div>
+                      <dt className="text-xs text-teal-800/80">Hora de cita (CITHOR)</dt>
+                      <dd>{p.cithor_texto}</dd>
+                    </div>
+                  ) : null}
+                  {p.citdur_texto ? (
+                    <div>
+                      <dt className="text-xs text-teal-800/80">Duración cita (CITDUR)</dt>
+                      <dd>{p.citdur_texto}</dd>
+                    </div>
+                  ) : null}
+                </dl>
+              </article>
+            ) : null}
+
+            {!cicloAutorizaciones && !esOrigenOracleCitest(p.origen_atencion) ? (
               <article className="rounded-xl border border-slate-200 bg-white p-3">
                 <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-500">
                   <Stethoscope className="h-3.5 w-3.5" />
@@ -365,25 +405,29 @@ export function TrazabilidadPacienteDetalleModal({
               </article>
             ) : null}
 
-            <article className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3">
-              <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-emerald-800">
-                <Clock className="h-3.5 w-3.5" />
-                Tiempo total
-              </h3>
-              <p className="mt-2 text-2xl font-bold tabular-nums text-emerald-900">
-                {pendienteMed || tiempoTotalSeg == null
-                  ? "En curso"
-                  : formatDurationMinutesSeconds(tiempoTotalSeg)}
-              </p>
-              <p className="mt-1 text-xs text-emerald-800/80">
-                {cicloAutorizaciones
-                  ? "Desde recepción hasta cierre en Autorizaciones"
-                  : "Desde emisión de ficha hasta llamado médico"}
-              </p>
-            </article>
+            {!esOrigenOracleCitest(p.origen_atencion) ? (
+              <article className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3">
+                <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-emerald-800">
+                  <Clock className="h-3.5 w-3.5" />
+                  Tiempo total
+                </h3>
+                <p className="mt-2 text-2xl font-bold tabular-nums text-emerald-900">
+                  {pendienteMed || tiempoTotalSeg == null
+                    ? "En curso"
+                    : formatDurationMinutesSeconds(tiempoTotalSeg)}
+                </p>
+                <p className="mt-1 text-xs text-emerald-800/80">
+                  {cicloAutorizaciones
+                    ? "Desde recepción hasta cierre en Autorizaciones"
+                    : "Desde emisión de ficha hasta llamado médico"}
+                </p>
+              </article>
+            ) : null}
           </div>
 
-          <h3 className="mt-6 text-sm font-semibold text-slate-800">Línea de tiempo</h3>
+          <h3 className="mt-6 text-sm font-semibold text-slate-800">
+            {esOrigenOracleCitest(p.origen_atencion) ? "Tiempos Digiturno" : "Línea de tiempo"}
+          </h3>
           <ol className="relative mt-4 space-y-0 border-l-2 border-rose-200 pl-6">
             {timeline.map((step, idx) => (
               <li key={step.title} className={`relative pb-6 ${idx === timeline.length - 1 ? "pb-0" : ""}`}>

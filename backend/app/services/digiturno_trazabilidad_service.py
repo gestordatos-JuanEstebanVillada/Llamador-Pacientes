@@ -41,6 +41,7 @@ WITH trace AS (
         t.PACIENTE_CEDULA AS cedula,
         t.SEDE_ID AS sede_id,
         s.NOMBRE AS sede_nombre,
+        t.SALA_ID AS sala_id,
         t.FECHA_OPERACION AS fecha_operacion,
         t.FECHA_RECEPCION AS hora_recepcion,
         t.FECHA_LLAMADO_FACT AS hora_facturacion,
@@ -177,6 +178,11 @@ def _paciente_row_from_db(r: Any, idemed_map: dict[str, str]) -> dict[str, Any]:
         "medico_id": _i(r.get("medico_id")),
         "medico_nombre": r.get("medico_nombre"),
         "estado_trazabilidad": str(r.get("estado_trazabilidad") or ""),
+        "origen_atencion": None,
+        "citest": None,
+        "cithor_texto": None,
+        "citdur_texto": None,
+        "aviso_blindaje": None,
     }
 
 
@@ -489,9 +495,21 @@ def trazabilidad_pacientes_por_cedula(
         sede_id=sede_id,
         force_refresh=force_refresh,
     )
+    from app.services.digiturno_trazabilidad_pacientes_blindaje import (
+        aplicar_blindaje_trazabilidad_pacientes,
+    )
+
+    pacientes_blindados = aplicar_blindaje_trazabilidad_pacientes(
+        db,
+        entry.pacientes,
+        entry.raw_rows,
+        fecha_inicio=fecha_inicio,
+        fecha_fin=fecha_fin,
+        sede_id=sede_id,
+    )
     same = [
         p
-        for p in entry.pacientes
+        for p in pacientes_blindados
         if str(p.get("cedula") or "").replace(" ", "").strip() == ced_norm
     ]
     filtered = _filtrar_pacientes_en_memoria(
@@ -541,8 +559,20 @@ def trazabilidad_pacientes(
         sede_id=sede_id,
         force_refresh=force_refresh or sincronizar_nombres,
     )
-    data = _filtrar_pacientes_en_memoria(
+    from app.services.digiturno_trazabilidad_pacientes_blindaje import (
+        aplicar_blindaje_trazabilidad_pacientes,
+    )
+
+    pacientes_blindados = aplicar_blindaje_trazabilidad_pacientes(
+        db,
         entry.pacientes,
+        entry.raw_rows,
+        fecha_inicio=fecha_inicio,
+        fecha_fin=fecha_fin,
+        sede_id=sede_id,
+    )
+    data = _filtrar_pacientes_en_memoria(
+        pacientes_blindados,
         medico_id=medico_id,
         estado=estado,
         search=search,

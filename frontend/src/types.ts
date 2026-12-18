@@ -651,6 +651,11 @@ export interface DigiturnoTrazabilidadPaciente {
   tiempo_total_seg: number | null;
   tiempo_total_ciclo_seg?: number | null;
   estado_trazabilidad: string;
+  origen_atencion?: string | null;
+  citest?: string | null;
+  cithor_texto?: string | null;
+  citdur_texto?: string | null;
+  aviso_blindaje?: string | null;
 }
 
 export interface DigiturnoTrazabilidadPacientesPage {

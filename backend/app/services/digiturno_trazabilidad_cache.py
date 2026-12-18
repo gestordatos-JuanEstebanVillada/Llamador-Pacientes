@@ -55,7 +55,7 @@ def invalidate_trazabilidad_cache(
 _TRACE_DATA_SQL = f"""
 {_BASE_CTE}
 SELECT
-    turno_id, ficha, paciente_nombre, cedula, sede_id, sede_nombre,
+    turno_id, ficha, paciente_nombre, cedula, sede_id, sede_nombre, sala_id,
     fecha_operacion,
     sala_nombre, letra, eps_nombre, prioridad_nombre,
     ventanilla_numero, recepcionista_usuario, facturador_usuario, facturador_rol,

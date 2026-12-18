@@ -14,6 +14,8 @@ import { downloadTrazabilidadPacientesListExcel } from "../../../lib/trazabilida
 import {
   esAtendidoTrazabilidad,
   esAutorizacionesAtendido,
+  esOrigenLlamadorManual,
+  esOrigenOracleCitest,
   esRolAtencionAutorizaciones,
   filaCoincideAreaFiltro,
   rolAtencionFila,
@@ -134,7 +136,7 @@ function DemoraFactMed({
   );
 }
 
-function EstadoBadge({ estado }: { estado: string }) {
+function EstadoBadge({ estado, origenAtencion }: { estado: string; origenAtencion?: string | null }) {
   if (esAutorizacionesAtendido(estado)) {
     return (
       <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-800">
@@ -143,12 +145,63 @@ function EstadoBadge({ estado }: { estado: string }) {
     );
   }
   if (estado === TRAZABILIDAD_ATENDIDO_MEDICO) {
+    if (esOrigenOracleCitest(origenAtencion)) {
+      return (
+        <div className="flex flex-col items-start gap-0.5">
+          <span
+            className="rounded-full bg-teal-50 px-2 py-0.5 text-xs font-medium text-teal-800"
+            title="No se cruzó con el Llamador · Blindado vía Oracle (CNCIT.CITEST: T/P)"
+          >
+            Atendido
+          </span>
+          <span className="text-[10px] font-medium text-teal-700/90">Respaldo agenda</span>
+        </div>
+      );
+    }
     return (
-      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">Atendido</span>
+      <div className="flex flex-col items-start gap-0.5">
+        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">Atendido</span>
+        {esOrigenLlamadorManual(origenAtencion) ? (
+          <span className="text-[10px] text-slate-500">Llamador (manual)</span>
+        ) : null}
+      </div>
     );
   }
   return (
     <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">Pendiente médico</span>
+  );
+}
+
+function FactMedCell({
+  p,
+  pendienteMed,
+}: {
+  p: DigiturnoTrazabilidadPaciente;
+  pendienteMed: boolean;
+}) {
+  if (esOrigenOracleCitest(p.origen_atencion)) {
+    const hora = p.cithor_texto?.trim();
+    return (
+      <div className="text-xs text-slate-600">
+        <div className="font-medium text-slate-700">
+          {hora ? `Cita: ${hora}` : "Solo médico (sin hora)"}
+        </div>
+        {p.citdur_texto ? (
+          <div className="mt-0.5 text-[11px] text-slate-500">Dur. cita: {p.citdur_texto}</div>
+        ) : null}
+      </div>
+    );
+  }
+  return (
+    <>
+      <div className="text-xs font-medium whitespace-nowrap text-slate-700">
+        {p.hora_facturacion ? fmtHora(p.hora_facturacion) : "—"} →{" "}
+        {p.hora_llamado_medico ? fmtHora(p.hora_llamado_medico) : "Pendiente"}
+      </div>
+      <div className="mt-1">
+        <DemoraFactMed sec={p.demora_facturacion_medico_seg} pendiente={pendienteMed} />
+      </div>
+    </>
   );
 }
 
@@ -523,22 +576,18 @@ export function TrazabilidadPacientesView() {
                       {esAutAtendido ? (
                         <span className="text-xs text-slate-400">No aplica</span>
                       ) : (
-                        <>
-                          <div className="text-xs font-medium whitespace-nowrap text-slate-700">
-                            {p.hora_facturacion ? fmtHora(p.hora_facturacion) : "—"} →{" "}
-                            {p.hora_llamado_medico ? fmtHora(p.hora_llamado_medico) : "Pendiente"}
-                          </div>
-                          <div className="mt-1">
-                            <DemoraFactMed sec={p.demora_facturacion_medico_seg} pendiente={pendienteMed} />
-                          </div>
-                        </>
+                        <FactMedCell p={p} pendienteMed={pendienteMed} />
                       )}
                     </td>
                     <td className="whitespace-nowrap px-3 py-3 font-bold text-slate-900">
-                      {p.tiempo_total_seg != null ? formatDurationSeconds(p.tiempo_total_seg) : "—"}
+                      {esOrigenOracleCitest(p.origen_atencion)
+                        ? "—"
+                        : p.tiempo_total_seg != null
+                          ? formatDurationSeconds(p.tiempo_total_seg)
+                          : "—"}
                     </td>
                     <td className="px-3 py-3">
-                      <EstadoBadge estado={p.estado_trazabilidad} />
+                      <EstadoBadge estado={p.estado_trazabilidad} origenAtencion={p.origen_atencion} />
                     </td>
                   </tr>
                 );

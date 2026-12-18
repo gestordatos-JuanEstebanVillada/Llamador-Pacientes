@@ -38,3 +38,28 @@ export function etiquetaEstadoTrazabilidad(estado: string): string {
   if (estado === TRAZABILIDAD_PENDIENTE_MEDICO) return "Pendiente médico";
   return estado;
 }
+
+export function etiquetaOrigenAtencionPaciente(origen: string | null | undefined): string {
+  switch ((origen ?? "").trim()) {
+    case "llamador_agenda":
+      return "Llamador";
+    case "llamador_manual":
+      return "Llamador (manual)";
+    case "oracle_citest":
+      return "Respaldo agenda (Oracle)";
+    case "autorizaciones":
+      return "Autorizaciones";
+    case "pendiente":
+      return "Pendiente";
+    default:
+      return "";
+  }
+}
+
+export function esOrigenOracleCitest(origen: string | null | undefined): boolean {
+  return (origen ?? "").trim() === "oracle_citest";
+}
+
+export function esOrigenLlamadorManual(origen: string | null | undefined): boolean {
+  return (origen ?? "").trim() === "llamador_manual";
+}
