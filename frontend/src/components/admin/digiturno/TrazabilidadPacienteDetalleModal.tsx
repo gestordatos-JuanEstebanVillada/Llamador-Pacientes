@@ -7,6 +7,7 @@ import { formatDurationMinutesSeconds } from "../../../lib/formatDuration";
 import { downloadTrazabilidadPacienteModalExcel } from "../../../lib/trazabilidadPacientesExcel";
 import {
   esAutorizacionesAtendido,
+  esLlamadoPrevioFicha,
   esOrigenLlamadorManual,
   esOrigenOracleCitest,
   TRAZABILIDAD_ATENDIDO_MEDICO,
@@ -149,6 +150,11 @@ export function TrazabilidadPacienteDetalleModal({
   if (!cicloAutorizaciones) {
     if (pendienteMed) {
       medicoBadges.push("En espera de llamado médico");
+    } else if (esLlamadoPrevioFicha(p)) {
+      medicoBadges.push("Llamado previo a emisión/facturación de esta ficha");
+      if (p.aviso_blindaje?.trim()) {
+        medicoBadges.push(p.aviso_blindaje.trim());
+      }
     } else {
       if (p.demora_facturacion_medico_seg != null) {
         medicoBadges.push(
@@ -202,9 +208,11 @@ export function TrazabilidadPacienteDetalleModal({
     ...(!cicloAutorizaciones && !esOrigenOracleCitest(p.origen_atencion)
       ? [
           {
-            title: esOrigenLlamadorManual(p.origen_atencion)
-              ? "Llamado y Atención Médica (nombre manual)"
-              : "Llamado y Atención Médica",
+            title: esLlamadoPrevioFicha(p)
+              ? "Llamado médico (previo a esta ficha)"
+              : esOrigenLlamadorManual(p.origen_atencion)
+                ? "Llamado y Atención Médica (nombre manual)"
+                : "Llamado y Atención Médica",
             time: p.hora_llamado_medico ? fmtDt(p.hora_llamado_medico) : "Pendiente de llamado",
             detail: [
               p.medico_nombre ? `Médico: ${p.medico_nombre}` : "Médico no asignado",
@@ -394,11 +402,15 @@ export function TrazabilidadPacienteDetalleModal({
                     <dt className="text-xs text-slate-500">Llamado</dt>
                     <dd>
                       {p.hora_llamado_medico ? fmtDt(p.hora_llamado_medico) : "Pendiente"}
-                      {!pendienteMed && p.demora_facturacion_medico_seg != null && (
+                      {esLlamadoPrevioFicha(p) ? (
+                        <span className="mt-1 block text-xs font-medium text-slate-600">
+                          Llamado previo — registrado en el Llamador antes de emitir o facturar esta ficha.
+                        </span>
+                      ) : !pendienteMed && p.demora_facturacion_medico_seg != null ? (
                         <span className="ml-1 text-xs text-slate-500">
                           (espera {formatDurationMinutesSeconds(p.demora_facturacion_medico_seg)})
                         </span>
-                      )}
+                      ) : null}
                     </dd>
                   </div>
                 </dl>
@@ -412,9 +424,11 @@ export function TrazabilidadPacienteDetalleModal({
                   Tiempo total
                 </h3>
                 <p className="mt-2 text-2xl font-bold tabular-nums text-emerald-900">
-                  {pendienteMed || tiempoTotalSeg == null
-                    ? "En curso"
-                    : formatDurationMinutesSeconds(tiempoTotalSeg)}
+                  {esLlamadoPrevioFicha(p)
+                    ? "—"
+                    : pendienteMed || tiempoTotalSeg == null
+                      ? "En curso"
+                      : formatDurationMinutesSeconds(tiempoTotalSeg)}
                 </p>
                 <p className="mt-1 text-xs text-emerald-800/80">
                   {cicloAutorizaciones

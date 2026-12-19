@@ -225,6 +225,8 @@ def _bloqueada_por_llamador(p: dict[str, Any]) -> bool:
     origen = (p.get("origen_atencion") or "").strip()
     if origen in (_ORIGEN_LLAMADOR_AGENDA, _ORIGEN_LLAMADOR_MANUAL):
         return True
+    if p.get("llamado_previo"):
+        return True
     return p.get("hora_llamado_medico") is not None
 
 
@@ -252,14 +254,35 @@ def _apply_llamador_match(p: dict[str, Any], llamada: dict[str, Any], origen: st
     p["tiempo_total_ciclo_seg"] = p.get("tiempo_total_seg")
     p["estado_trazabilidad"] = ESTADO_ATENDIDO_MEDICO
     p["origen_atencion"] = origen
+    p["llamado_previo"] = False
     p["citest"] = None
     p["cithor_texto"] = None
     p["citdur_texto"] = None
     p["aviso_blindaje"] = None
 
 
+def _apply_llamador_match_previo(p: dict[str, Any], llamada: dict[str, Any], origen: str) -> None:
+    """Llamado del mismo día registrado antes de recepción/facturación de esta ficha (sin Oracle)."""
+    hora_med = _llamada_hora_bogota(llamada.get("fecha_llamada"))
+    p["hora_llamado_medico"] = hora_med
+    p["medico_id"] = int(llamada["medico_id"]) if llamada.get("medico_id") is not None else None
+    p["medico_nombre"] = llamada.get("medico_nombre")
+    p["demora_facturacion_medico_seg"] = None
+    p["tiempo_total_seg"] = None
+    p["tiempo_total_ciclo_seg"] = None
+    p["estado_trazabilidad"] = ESTADO_ATENDIDO_MEDICO
+    p["origen_atencion"] = origen
+    p["llamado_previo"] = True
+    p["citest"] = None
+    p["cithor_texto"] = None
+    p["citdur_texto"] = None
+    p["aviso_blindaje"] = (
+        "Llamado registrado en el Llamador antes de emitir o facturar esta ficha."
+    )
+
+
 def _apply_oracle_citest(p: dict[str, Any], cita: dict[str, Any]) -> None:
-    if _bloqueada_por_llamador(p) or p.get("hora_llamado_medico") is not None:
+    if _bloqueada_por_llamador(p) or p.get("hora_llamado_medico") is not None or p.get("llamado_previo"):
         return
     citest = cita.get("citest") or "T"
     p["estado_trazabilidad"] = ESTADO_ATENDIDO_MEDICO
@@ -307,6 +330,17 @@ def _llamada_valida_tras_ficha(p: dict[str, Any], llamada: dict[str, Any], fo: d
         return False
     rec = p.get("hora_recepcion")
     if isinstance(rec, datetime) and hora < rec:
+        return False
+    return True
+
+
+def _llamada_valida_previo_ficha(p: dict[str, Any], llamada: dict[str, Any], fo: date) -> bool:
+    """Mismo día operativo y llamado estrictamente anterior a la recepción de esta ficha."""
+    hora = _llamada_hora_bogota(llamada.get("fecha_llamada"))
+    if hora is None or hora.date() != fo:
+        return False
+    rec = p.get("hora_recepcion")
+    if isinstance(rec, datetime) and hora >= rec:
         return False
     return True
 
@@ -400,6 +434,78 @@ def _elegir_llamada_fuzzy(
     return hits[0]
 
 
+def _elegir_llamada_previo_exacta(
+    p: dict[str, Any],
+    llamadas: list[dict[str, Any]],
+    used_llamadas: set[int],
+    fo: date,
+) -> dict[str, Any] | None:
+    """Prioridad 2: cruce por nombre sin exigir sala destino de la ficha (consultorio médico ≠ piso Digiturno)."""
+    nom = _norm_nombre(p.get("paciente_nombre"))
+    if not nom:
+        return None
+    candidatas: list[dict[str, Any]] = []
+    for ll in llamadas:
+        if int(ll["llamada_id"]) in used_llamadas:
+            continue
+        if not _llamada_valida_previo_ficha(p, ll, fo):
+            continue
+        if _norm_nombre(ll.get("paciente_nombre")) != nom:
+            continue
+        candidatas.append(ll)
+    if not candidatas:
+        return None
+    candidatas.sort(key=lambda x: x["fecha_llamada"], reverse=True)
+    return candidatas[0]
+
+
+def _elegir_llamada_previo_fuzzy(
+    p: dict[str, Any],
+    llamadas: list[dict[str, Any]],
+    used_llamadas: set[int],
+    fo: date,
+) -> dict[str, Any] | None:
+    hits: list[dict[str, Any]] = []
+    for ll in llamadas:
+        if int(ll["llamada_id"]) in used_llamadas:
+            continue
+        if not _llamada_valida_previo_ficha(p, ll, fo):
+            continue
+        if not _fuzzy_seguro(p.get("paciente_nombre"), ll.get("paciente_nombre")):
+            continue
+        hits.append(ll)
+    if len(hits) != 1:
+        return None
+    return hits[0]
+
+
+def _reservar_llamada_previo_ficha_bloqueada(
+    p: dict[str, Any],
+    llamadas: list[dict[str, Any]],
+    used_llamadas: set[int],
+    raw: dict[str, Any] | None,
+) -> None:
+    if not p.get("llamado_previo"):
+        return
+    fo = _fecha_operacion_paciente(p, raw)
+    if fo is None:
+        return
+    nom = _norm_nombre(p.get("paciente_nombre"))
+    hora_ficha = p.get("hora_llamado_medico")
+    for ll in llamadas:
+        lid = int(ll["llamada_id"])
+        if lid in used_llamadas:
+            continue
+        if not _llamada_valida_previo_ficha(p, ll, fo):
+            continue
+        if nom and _norm_nombre(ll.get("paciente_nombre")) != nom:
+            continue
+        h = _llamada_hora_bogota(ll.get("fecha_llamada"))
+        if hora_ficha is not None and h is not None and h == hora_ficha:
+            used_llamadas.add(lid)
+            return
+
+
 def aplicar_blindaje_trazabilidad_pacientes(
     db: Session,
     pacientes: list[dict[str, Any]],
@@ -468,6 +574,36 @@ def aplicar_blindaje_trazabilidad_pacientes(
         if ll:
             _apply_llamador_match(p, ll, _ORIGEN_LLAMADOR_MANUAL)
             used_llamadas.add(int(ll["llamada_id"]))
+
+    for p in pendientes:
+        if p.get("estado_trazabilidad") != ESTADO_PENDIENTE_MEDICO:
+            continue
+        raw = raw_by_turno.get(int(p["turno_id"]))
+        fo = _fecha_operacion_paciente(p, raw)
+        if fo is None:
+            continue
+        ll = _elegir_llamada_previo_exacta(p, llamadas, used_llamadas, fo)
+        if ll:
+            _apply_llamador_match_previo(p, ll, _ORIGEN_LLAMADOR_AGENDA)
+            used_llamadas.add(int(ll["llamada_id"]))
+
+    for p in pendientes:
+        if p.get("estado_trazabilidad") != ESTADO_PENDIENTE_MEDICO:
+            continue
+        raw = raw_by_turno.get(int(p["turno_id"]))
+        fo = _fecha_operacion_paciente(p, raw)
+        if fo is None:
+            continue
+        ll = _elegir_llamada_previo_fuzzy(p, llamadas, used_llamadas, fo)
+        if ll:
+            _apply_llamador_match_previo(p, ll, _ORIGEN_LLAMADOR_MANUAL)
+            used_llamadas.add(int(ll["llamada_id"]))
+
+    for p in out:
+        if _es_autorizaciones(p) or not p.get("llamado_previo"):
+            continue
+        raw = raw_by_turno.get(int(p["turno_id"]))
+        _reservar_llamada_previo_ficha_bloqueada(p, llamadas, used_llamadas, raw)
 
     still_pending = [
         p

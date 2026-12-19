@@ -99,10 +99,13 @@ export function trazabilidadPacienteToExcelRow(p: DigiturnoTrazabilidadPaciente)
         ? p.cithor_texto
           ? `Cita: ${p.cithor_texto}`
           : "Solo médico (sin hora)"
-        : fmtDur(p.demora_facturacion_medico_seg),
-    "Tiempo Total": esOrigenOracleCitest(p.origen_atencion) ? "" : fmtDur(p.tiempo_total_seg),
+        : p.llamado_previo
+          ? "Llamado previo"
+          : fmtDur(p.demora_facturacion_medico_seg),
+    "Tiempo Total":
+      esOrigenOracleCitest(p.origen_atencion) || p.llamado_previo ? "" : fmtDur(p.tiempo_total_seg),
     Estado: estadoLabel(p.estado_trazabilidad),
-    "ORIGEN ATENCIÓN": etiquetaOrigenAtencionPaciente(p.origen_atencion),
+    "ORIGEN ATENCIÓN": etiquetaOrigenAtencionPaciente(p.origen_atencion, p.llamado_previo),
     CITEST: p.citest ?? "",
     "HORA CITA (CITHOR)": p.cithor_texto ?? "",
     "DURACIÓN CITA (CITDUR)": p.citdur_texto ?? "",

@@ -613,7 +613,11 @@ export default function RecepcionPage() {
         paciente_cedula: cedula.trim(),
         paciente_nombre: pacienteNombreDetectado,
       });
-      setTicket({ ...turno, sala_nombre: turno.sala_nombre || destinoNombre });
+      const turnoTicket = { ...turno, sala_nombre: turno.sala_nombre || destinoNombre };
+      setTicket(turnoTicket);
+      requestAnimationFrame(() => {
+        window.setTimeout(() => imprimirTicketTurno(turnoTicket, destinoNombre), 80);
+      });
       toast.success(`Ficha generada: ${turno.codigo_ficha}`, { duration: 5_000 });
       setCedula("");
       setPacienteNombreDetectado(null);

@@ -39,7 +39,19 @@ export function etiquetaEstadoTrazabilidad(estado: string): string {
   return estado;
 }
 
-export function etiquetaOrigenAtencionPaciente(origen: string | null | undefined): string {
+export function esLlamadoPrevioFicha(
+  p: Pick<DigiturnoTrazabilidadPaciente, "llamado_previo">,
+): boolean {
+  return p.llamado_previo === true;
+}
+
+export function etiquetaOrigenAtencionPaciente(
+  origen: string | null | undefined,
+  llamadoPrevio?: boolean | null,
+): string {
+  if (llamadoPrevio) {
+    return "Llamador (previo a ficha)";
+  }
   switch ((origen ?? "").trim()) {
     case "llamador_agenda":
       return "Llamador";

@@ -77,6 +77,7 @@ class TrazabilidadPacienteRow(BaseModel):
     cithor_texto: str | None = None
     citdur_texto: str | None = None
     aviso_blindaje: str | None = None
+    llamado_previo: bool | None = None
 
 
 class TrazabilidadPacientesPorCedulaOut(BaseModel):

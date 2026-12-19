@@ -656,6 +656,7 @@ export interface DigiturnoTrazabilidadPaciente {
   cithor_texto?: string | null;
   citdur_texto?: string | null;
   aviso_blindaje?: string | null;
+  llamado_previo?: boolean | null;
 }
 
 export interface DigiturnoTrazabilidadPacientesPage {

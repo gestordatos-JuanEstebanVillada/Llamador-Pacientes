@@ -18,10 +18,6 @@ function escapeHtml(text: string): string {
     .replace(/"/g, "&quot;");
 }
 
-function isPrioridadGeneral(nombre: string | undefined | null): boolean {
-  return (nombre ?? "").trim().toLowerCase() === "general";
-}
-
 export function buildThermalTicketPayload(input: {
   sedeNombre: string;
   salaNombre: string;
@@ -52,12 +48,8 @@ function buildThermalTicketDocument(payload: ThermalTicketPayload): string {
   const sala = escapeHtml(payload.salaNombre);
   const eps = escapeHtml(payload.epsNombre);
   const ficha = escapeHtml(payload.fichaCodigo);
+  const prioridad = escapeHtml(payload.prioridadNombre?.trim() || "General");
   const solicitado = escapeHtml(payload.solicitadoTexto);
-  const prioridad = escapeHtml(payload.prioridadNombre);
-  const prioLong = (payload.prioridadNombre ?? "").length > 28;
-  const prioridadBlock = isPrioridadGeneral(payload.prioridadNombre ?? "")
-    ? ""
-    : `<p class="prio-tag${prioLong ? " prio-tag-long" : ""}">Prioridad: ${prioridad}</p>`;
 
   return `<!DOCTYPE html>
 <html lang="es">
@@ -66,156 +58,124 @@ function buildThermalTicketDocument(payload: ThermalTicketPayload): string {
 <title>Turno ${ficha}</title>
 <style>
 @page {
-  size: 72mm auto;
-  margin: 0mm;
+  size: 80mm auto;
+  margin: 0;
+}
+@media print {
+  html, body {
+    width: 72mm;
+    max-width: 72mm;
+    margin: 0 auto;
+  }
 }
 * {
   box-sizing: border-box;
   margin: 0;
   padding: 0;
-  color: #000000 !important;
+  color: #000 !important;
+  background: transparent !important;
+}
+html {
+  background: #fff !important;
 }
 body {
-  width: 68mm;
-  max-width: 68mm;
+  display: block;
+  width: 72mm;
+  max-width: 72mm;
   margin: 0 auto;
-  padding: 2mm 1.5mm 8mm 1.5mm;
+  padding: 4mm 2mm 3mm;
   font-family: Arial, "Helvetica Neue", Helvetica, sans-serif;
-  background: #ffffff !important;
+  background: #fff !important;
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
 }
-.ticket { text-align: center; }
-.title {
-  font-size: 15px;
-  font-weight: 800;
-  line-height: 1.2;
+.ticket {
+  text-align: center;
+  width: 100%;
 }
-.subtitle {
-  margin-top: 2px;
-  font-size: 12px;
+.fundacion {
+  font-size: 12.5px;
   font-weight: 700;
-  line-height: 1.25;
-}
-.hr-solid {
-  border: none;
-  border-top: 1px solid #000000;
-  margin: 6px 0;
-}
-.hr-dashed {
-  border: none;
-  border-top: 1px dashed #000000;
-  margin: 6px 0;
+  line-height: 1.2;
+  overflow-wrap: break-word;
+  word-break: normal;
+  hyphens: none;
+  padding: 0 1mm;
 }
 .sede {
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 1.3;
-  word-wrap: break-word;
-  overflow-wrap: break-word;
-}
-.sala {
   margin-top: 3px;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.35;
-  word-wrap: break-word;
-  overflow-wrap: break-word;
-}
-.lbl-eps {
-  margin-top: 4px;
   font-size: 10px;
   font-weight: 700;
-  letter-spacing: 0.5px;
-  text-transform: uppercase;
+  line-height: 1.25;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+.sala-line {
+  margin-top: 2px;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 0 0.5mm;
 }
 .eps {
-  margin-top: 3px;
-  font-size: 14px;
-  font-weight: 800;
-  line-height: 1.25;
-}
-.prio-tag {
-  display: inline-block;
-  margin-top: 6px;
-  border: 1.5px solid #000000;
-  border-radius: 4px;
-  padding: 2px 8px;
-  font-size: 11px;
+  margin-top: 4px;
+  font-size: 10.5px;
   font-weight: 700;
-  max-width: 100%;
   line-height: 1.25;
-  word-wrap: break-word;
   overflow-wrap: break-word;
-}
-.prio-tag-long {
-  font-size: 8.5px;
-  padding: 2px 5px;
-}
-.lbl-turno {
-  margin-top: 10px;
-  font-size: 11px;
-  font-weight: 700;
+  word-break: normal;
+  padding: 0 1mm;
 }
 .ficha {
   margin-top: 4px;
-  font-size: 52px;
+  font-size: 34px;
   font-weight: 900;
-  line-height: 1;
-  letter-spacing: 1px;
+  line-height: 1.05;
+  letter-spacing: 0.5px;
+}
+.prioridad {
+  margin: 1px 0 3px;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.15;
+  overflow-wrap: break-word;
+  word-break: normal;
+  padding: 0 1mm;
 }
 .solicitado {
-  margin-top: 8px;
-  font-size: 11px;
-  font-weight: 600;
-}
-.aviso {
-  margin: 8px 0;
-  border: 2px solid #000000;
-  border-radius: 6px;
-  padding: 6px 8px;
-  font-size: 12px;
-  font-weight: 800;
-  line-height: 1.25;
-}
-.pie-1 {
-  font-size: 10.5px;
-  font-weight: 700;
-  line-height: 1.35;
-}
-.pie-2 {
   margin-top: 3px;
-  font-size: 10.5px;
-  font-weight: 500;
-  line-height: 1.35;
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.pie {
+  margin-top: 5px;
+  font-size: 8.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  overflow-wrap: break-word;
+  word-break: normal;
+  padding: 0 1mm;
 }
 </style>
 </head>
 <body>
 <div class="ticket">
-  <p class="title">Fundación La Liga</p>
-  <p class="subtitle">Ama Salvar Vidas</p>
-  <hr class="hr-solid" />
+  <p class="fundacion">Fundación La Liga Ama Salvar Vidas</p>
   <p class="sede">${sede}</p>
-  <p class="lbl-eps" style="margin-top:4px;text-transform:none;letter-spacing:0;">Sala / Piso destino</p>
-  <p class="sala">${sala}</p>
-  <hr class="hr-dashed" />
-  <p class="lbl-eps">Servicio / Entidad</p>
+  <p class="sala-line">Sala / Piso destino: ${sala}</p>
   <p class="eps">${eps}</p>
-  ${prioridadBlock}
-  <p class="lbl-turno">SU TURNO</p>
   <p class="ficha">${ficha}</p>
+  <p class="prioridad">Prioridad: ${prioridad}</p>
   <p class="solicitado">Solicitado: ${solicitado}</p>
-  <div class="aviso">No se retire de la sala, puede perder su turno</div>
-  <p class="pie-1">Esté atento al llamado en pantalla</p>
-  <p class="pie-2">Gracias por confiar en nosotros • Cuidamos tu vida</p>
+  <p class="pie">Esté atento al llamado en pantalla.</p>
 </div>
 </body>
 </html>`;
 }
 
 /**
- * Imprime el ticket en un iframe oculto (EPSON TM-T20III / SAT 37TUSE, 72.1 mm útil).
+ * Imprime el ticket en un iframe oculto (rollo 80 mm, área útil ~72 mm, vertical).
  */
 export function printThermalTicket(payload: ThermalTicketPayload): void {
   const html = buildThermalTicketDocument(payload);

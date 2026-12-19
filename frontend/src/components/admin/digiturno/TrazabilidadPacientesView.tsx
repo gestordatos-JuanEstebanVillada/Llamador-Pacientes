@@ -14,6 +14,7 @@ import { downloadTrazabilidadPacientesListExcel } from "../../../lib/trazabilida
 import {
   esAtendidoTrazabilidad,
   esAutorizacionesAtendido,
+  esLlamadoPrevioFicha,
   esOrigenLlamadorManual,
   esOrigenOracleCitest,
   esRolAtencionAutorizaciones,
@@ -136,7 +137,15 @@ function DemoraFactMed({
   );
 }
 
-function EstadoBadge({ estado, origenAtencion }: { estado: string; origenAtencion?: string | null }) {
+function EstadoBadge({
+  estado,
+  origenAtencion,
+  llamadoPrevio,
+}: {
+  estado: string;
+  origenAtencion?: string | null;
+  llamadoPrevio?: boolean | null;
+}) {
   if (esAutorizacionesAtendido(estado)) {
     return (
       <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-800">
@@ -160,8 +169,15 @@ function EstadoBadge({ estado, origenAtencion }: { estado: string; origenAtencio
     }
     return (
       <div className="flex flex-col items-start gap-0.5">
-        <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">Atendido</span>
-        {esOrigenLlamadorManual(origenAtencion) ? (
+        <span
+          className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700"
+          title={llamadoPrevio ? "Llamador (previo a ficha)" : undefined}
+        >
+          Atendido
+        </span>
+        {llamadoPrevio ? (
+          <span className="text-[10px] text-slate-500">Llamador (previo a ficha)</span>
+        ) : esOrigenLlamadorManual(origenAtencion) ? (
           <span className="text-[10px] text-slate-500">Llamador (manual)</span>
         ) : null}
       </div>
@@ -179,6 +195,17 @@ function FactMedCell({
   p: DigiturnoTrazabilidadPaciente;
   pendienteMed: boolean;
 }) {
+  if (esLlamadoPrevioFicha(p)) {
+    return (
+      <div className="text-xs text-slate-600">
+        <div className="font-medium whitespace-nowrap text-slate-700">
+          {p.hora_facturacion ? fmtHora(p.hora_facturacion) : "—"} →{" "}
+          {p.hora_llamado_medico ? fmtHora(p.hora_llamado_medico) : "—"}
+        </div>
+        <div className="mt-0.5 text-[10px] font-medium text-slate-500">Llamado previo</div>
+      </div>
+    );
+  }
   if (esOrigenOracleCitest(p.origen_atencion)) {
     const hora = p.cithor_texto?.trim();
     return (
@@ -580,14 +607,18 @@ export function TrazabilidadPacientesView() {
                       )}
                     </td>
                     <td className="whitespace-nowrap px-3 py-3 font-bold text-slate-900">
-                      {esOrigenOracleCitest(p.origen_atencion)
+                      {esOrigenOracleCitest(p.origen_atencion) || esLlamadoPrevioFicha(p)
                         ? "—"
                         : p.tiempo_total_seg != null
                           ? formatDurationSeconds(p.tiempo_total_seg)
                           : "—"}
                     </td>
                     <td className="px-3 py-3">
-                      <EstadoBadge estado={p.estado_trazabilidad} origenAtencion={p.origen_atencion} />
+                      <EstadoBadge
+                        estado={p.estado_trazabilidad}
+                        origenAtencion={p.origen_atencion}
+                        llamadoPrevio={p.llamado_previo}
+                      />
                     </td>
                   </tr>
                 );
