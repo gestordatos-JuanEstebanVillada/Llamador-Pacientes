@@ -151,8 +151,8 @@ function WaitingClock({ className = "" }: { className?: string }) {
 }
 
 const TV_CARD = "rounded-2xl border border-slate-200/80 bg-white shadow-sm";
-const TV_CARD_PAD_DIGITURNO_AMBOS = "p-2.5 sm:p-3 lg:p-3 xl:p-3.5 2xl:p-4";
-const TV_CARD_PAD_SOLO = "p-4 sm:p-5 lg:p-5 xl:p-6 2xl:p-7";
+const TV_CARD_PAD_DIGITURNO_AMBOS = "p-2 sm:p-2.5 lg:p-3 xl:p-3.5 2xl:p-4";
+const TV_CARD_PAD_SOLO = "p-2.5 sm:p-3 lg:p-5 xl:p-6 2xl:p-7";
 const TV_CARD_PAD_SOLO_DIGITURNO = "p-3 sm:p-4 lg:p-4 xl:p-4";
 const CONTENT_WIDTH = "w-full max-w-6xl xl:max-w-7xl 2xl:max-w-screen-2xl mx-auto";
 
@@ -246,16 +246,18 @@ function CentralStatusHeader({
   llamandoAhora: boolean;
 }) {
   return (
-    <div className="flex flex-col items-center gap-1 text-center 2xl:gap-2">
+    <div className="flex shrink-0 flex-col items-center gap-0.5 text-center lg:gap-1 2xl:gap-2">
       <p
-        className={`text-xs font-bold uppercase tracking-widest text-rose-600 sm:text-sm 2xl:text-base ${
+        className={`text-[11px] font-bold uppercase tracking-widest text-rose-600 sm:text-xs lg:text-sm 2xl:text-base ${
           llamandoAhora ? "animate-pulse" : ""
         }`}
       >
         {llamandoAhora ? "LLAMANDO AHORA" : "EN ESPERA"}
       </p>
-      <p className="text-xs font-medium text-slate-600 sm:text-sm md:text-base 2xl:text-xl">{sedeSala}</p>
-      <WaitingClock className="text-3xl font-light leading-none tracking-tight text-slate-800 sm:text-4xl md:text-5xl lg:text-5xl xl:text-5xl 2xl:text-6xl" />
+      <p className="text-[11px] font-medium leading-snug text-slate-600 sm:text-xs lg:text-sm md:text-base 2xl:text-xl">
+        {sedeSala}
+      </p>
+      <WaitingClock className="text-2xl font-light leading-none tracking-tight text-slate-800 sm:text-3xl lg:text-5xl xl:text-5xl 2xl:text-6xl" />
     </div>
   );
 }
@@ -914,7 +916,7 @@ function PantallaViewInner({
 
   const rightColumn =
     visualMode === "AMBOS" ? (
-      <div className="flex h-full min-h-0 flex-col gap-2.5 sm:gap-3 lg:gap-3 2xl:gap-3.5">
+      <div className="flex h-full min-h-0 max-h-[34dvh] flex-col gap-1.5 sm:gap-2 lg:max-h-none lg:gap-3 2xl:gap-3.5">
         <div className={`flex min-h-0 flex-1 flex-col overflow-hidden ${TV_CARD} ${TV_CARD_PAD_DIGITURNO_AMBOS}`}>
           <DigiturnoTvPanel
             embedded
@@ -975,7 +977,7 @@ function PantallaViewInner({
     );
 
   return (
-    <div className="flex min-h-screen select-none flex-col justify-between bg-slate-50/70 px-3 py-3 sm:px-5 sm:py-4 md:px-6 lg:px-8 xl:px-10 2xl:px-14 2xl:py-6">
+    <div className="flex min-h-[100dvh] max-h-[100dvh] select-none flex-col justify-start overflow-hidden bg-slate-50/70 px-3 py-2 sm:px-4 sm:py-2.5 md:px-6 lg:min-h-screen lg:max-h-none lg:justify-between lg:overflow-visible lg:px-8 lg:py-4 xl:px-10 2xl:px-14 2xl:py-6">
       <header className={`${CONTENT_WIDTH} flex shrink-0 flex-wrap items-center justify-between gap-2 sm:gap-3`}>
         <BrandLogo className="h-7 w-auto shrink-0 object-contain sm:h-8 md:h-9 lg:h-10 2xl:h-12" />
         <div className="flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-2 text-xs text-slate-500 sm:gap-3">
@@ -1007,7 +1009,7 @@ function PantallaViewInner({
         </div>
       </header>
 
-      <main className="relative flex min-h-0 w-full flex-1 flex-col">
+      <main className="relative flex min-h-0 w-full flex-1 flex-col overflow-hidden lg:overflow-visible">
         <div
           className={`flex flex-1 flex-col transition-opacity duration-200 ease-out ${
             hayPacienteLlamado
@@ -1017,7 +1019,7 @@ function PantallaViewInner({
           aria-hidden={hayPacienteLlamado}
         >
           <div
-            className={`${CONTENT_WIDTH} my-auto flex flex-col gap-4 py-4 sm:gap-5 sm:py-4 lg:gap-6 lg:py-2 2xl:gap-8`}
+            className={`${CONTENT_WIDTH} flex min-h-0 flex-1 flex-col gap-2 py-1 sm:gap-2.5 sm:py-2 lg:my-auto lg:flex-none lg:gap-6 lg:py-2 2xl:gap-8`}
           >
             <CentralStatusHeader sedeSala={sedeSala} llamandoAhora={llamandoAhora} />
             {queueSize > 0 && isMedicoCalling && (
@@ -1025,9 +1027,12 @@ function PantallaViewInner({
                 ({queueSize} en cola)
               </p>
             )}
-            <div className="grid w-full grid-cols-1 items-stretch gap-4 sm:gap-5 lg:grid-cols-[1.28fr_1fr] lg:gap-4 xl:grid-cols-[1.35fr_1fr] xl:gap-5 2xl:gap-6">
-              <div className="my-auto flex w-full items-center justify-center lg:my-0 lg:justify-start">
-                <div className="aspect-video w-full max-w-full overflow-hidden rounded-2xl border border-slate-200/80 shadow-sm">
+            <div className="grid min-h-0 w-full flex-1 grid-cols-1 content-start items-stretch gap-2 sm:gap-2.5 lg:flex-none lg:grid-cols-[1.28fr_1fr] lg:gap-4 xl:grid-cols-[1.35fr_1fr] xl:gap-5 2xl:gap-6">
+              <div className="flex w-full shrink-0 items-center justify-center lg:my-0 lg:shrink lg:justify-start">
+                <div
+                  className="aspect-video w-[min(100%,calc(38dvh*16/9))] max-h-[38dvh] overflow-hidden rounded-2xl border border-slate-200/80 shadow-sm lg:h-auto lg:max-h-none lg:w-full lg:max-w-full"
+                  style={{ aspectRatio: "16 / 9" }}
+                >
                   <PantallaInstitutionalPlayer
                     config={videoConfig}
                     suspended={hayPacienteLlamado}
@@ -1035,7 +1040,9 @@ function PantallaViewInner({
                   />
                 </div>
               </div>
-              <div className="flex h-full min-h-0 w-full flex-col">{rightColumn}</div>
+              <div className="flex min-h-0 w-full shrink-0 flex-col lg:h-full lg:min-h-0 lg:shrink">
+                {rightColumn}
+              </div>
             </div>
           </div>
         </div>
