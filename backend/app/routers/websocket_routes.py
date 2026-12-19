@@ -22,6 +22,7 @@ from app.models.entities import Sede
 from app.services import pantalla_video_service as pvs
 from app.services.pantalla_video_notify import notify_admin_pantalla_video_status
 from app.websocket.digiturno_ventanilla_presence import digiturno_ventanilla_presence
+from app.websocket.recepcion_usuarios_hub import recepcion_usuarios_hub
 from app.websocket.ws_utils import ClientDisconnected, ws_is_connected, ws_safe_send
 
 router = APIRouter(tags=["websocket"])
@@ -466,6 +467,49 @@ async def admin_ocupacion_websocket(
                 await admin_presence_manager.disconnect(websocket)
             except Exception:
                 pass
+
+
+@router.websocket("/ws/digiturno/recepcion-config")
+async def recepcion_config_websocket(
+    websocket: WebSocket,
+    token: str = Query(..., description="JWT RECEPCION / ADMIN"),
+):
+    db: Session = SessionLocal()
+    username: str | None = None
+    try:
+        user = _authenticate_digiturno_operativo_token(token, db)
+        if not user or (user.rol or "").strip().upper() not in ("RECEPCION", "ADMIN"):
+            await websocket.close(code=4401)
+            return
+        username = user.username
+    finally:
+        db.close()
+
+    await websocket.accept()
+    if username:
+        await recepcion_usuarios_hub.connect(username, websocket)
+    ping_task: asyncio.Task | None = None
+    try:
+        if not await ws_safe_send(
+            websocket,
+            json.dumps({"type": "recepcion_config_ready"}, default=str),
+        ):
+            return
+        ping_task = asyncio.create_task(_ping_loop(websocket, settings.ws_ping_interval))
+        while ws_is_connected(websocket):
+            msg = await websocket.receive_text()
+            if msg.strip().lower() == "ping":
+                if not await ws_safe_send(websocket, json.dumps({"type": "pong"})):
+                    break
+    except WebSocketDisconnect:
+        pass
+    except _WS_GONE:
+        pass
+    finally:
+        if ping_task:
+            ping_task.cancel()
+        if username:
+            await recepcion_usuarios_hub.disconnect(username, websocket)
 
 
 async def _ping_loop(websocket: WebSocket, interval: int) -> None:

@@ -71,6 +71,10 @@ ORDER BY c.cithor ASC
 
 
 def _clean_cedula(cedula: str | None) -> str:
+    from app.utils.digiturno_cedula import es_cedula_sin_registro_almacenada
+
+    if es_cedula_sin_registro_almacenada(cedula):
+        return ""
     return (cedula or "").strip().replace(" ", "")
 
 
@@ -611,8 +615,12 @@ def aplicar_blindaje_trazabilidad_pacientes(
         if p.get("estado_trazabilidad") == ESTADO_PENDIENTE_MEDICO and not _es_autorizaciones(p)
     ]
     if still_pending:
-        cedulas_sin_llamador = [_clean_cedula(p.get("cedula")) for p in still_pending]
-        citas_map = _fetch_citas_oracle(db, cedulas_sin_llamador, fecha_inicio, fecha_fin)
+        cedulas_sin_llamador = [
+            c
+            for p in still_pending
+            if (c := _clean_cedula(p.get("cedula"))) and len(c) >= 5
+        ]
+        citas_map = _fetch_citas_oracle(db, cedulas_sin_llamador, fecha_inicio, fecha_fin) if cedulas_sin_llamador else {}
         used_citas: set[str] = set()
         still_pending.sort(key=sort_key)
         for p in still_pending:

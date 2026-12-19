@@ -66,6 +66,49 @@ export interface Sala {
   activo: boolean;
 }
 
+export interface RecepcionSedeCatalogo {
+  id: number;
+  nombre: string;
+  activo: boolean;
+  salas: { id: number; nombre: string; sede_id: number; activo: boolean }[];
+}
+
+export interface RecepcionUsuarioConfigEntry {
+  todas_sedes_salas: boolean;
+  sedes_permitidas: number[];
+  salas_permitidas: number[];
+  pedir_cedula: boolean;
+  actualizado_por?: string | null;
+  actualizado_en?: string | null;
+}
+
+export interface RecepcionUsuarioAdminRow {
+  id: number;
+  username: string;
+  nombre: string | null;
+  config: RecepcionUsuarioConfigEntry;
+  es_personalizado: boolean;
+  sin_accesos_activos: boolean;
+  resumen_acceso: string;
+}
+
+export interface RecepcionUsuariosAdminList {
+  usuarios: RecepcionUsuarioAdminRow[];
+  catalogo_sedes: RecepcionSedeCatalogo[];
+  total_recepcion: number;
+  total_pedir_cedula: number;
+  total_restriccion_personalizada: number;
+}
+
+export interface RecepcionMiConfig {
+  todas_sedes_salas: boolean;
+  sedes_permitidas: number[];
+  salas_permitidas: number[];
+  pedir_cedula: boolean;
+  sin_accesos_activos: boolean;
+  sedes: RecepcionSedeCatalogo[];
+}
+
 export interface Consultorio {
   id: number;
   sala_id: number;

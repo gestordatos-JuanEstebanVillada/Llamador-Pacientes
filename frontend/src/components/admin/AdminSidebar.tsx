@@ -214,6 +214,18 @@ const DIGITURNO_NAV: NavCategory[] = [
         label: "Recepción",
         to: RECEPCION_ADMIN_BASE,
         icon: <ConciergeBell className="h-5 w-5 shrink-0" />,
+        children: [
+          {
+            id: "recepcion-asignacion",
+            label: "Letras por piso / sala",
+            to: "/admin/digiturno/recepcion/asignacion",
+          },
+          {
+            id: "recepcion-usuarios",
+            label: "Gestión de usuarios recepción",
+            to: "/admin/digiturno/recepcion/usuarios",
+          },
+        ],
       },
       {
         id: "ventanillas",

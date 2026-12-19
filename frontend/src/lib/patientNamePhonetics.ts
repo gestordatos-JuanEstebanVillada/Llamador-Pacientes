@@ -1,3 +1,9 @@
+import {
+  DICCIONARIO_AMPLIADO_APELLIDOS,
+  DICCIONARIO_AMPLIADO_FONETICA_AUDIO,
+  DICCIONARIO_AMPLIADO_NOMBRES,
+} from "./patientNamePhoneticsData";
+
 /** Partículas de nombres compuestos (minúsculas). */
 const PARTICULAS_NOMBRE = new Set(["de", "del", "la", "las", "los", "y", "e"]);
 
@@ -9,10 +15,10 @@ const DOUBLE_CONSONANT_RE = /([b-df-hjkm-qs-xz])\1/gi;
 const S_LIQUIDA_INICIAL_RE = /^s([tpdcnm])/i;
 
 /**
- * Excepciones irregulares y apellidos con tilde que las reglas universales no infieren.
+ * Núcleo histórico (entradas ya probadas en producción). No sobrescribir en merge.
  * Clave sin tildes, minúsculas.
  */
-export const DICCIONARIO_EXCEPCIONES_FONETICO: Record<string, string> = {
+const DICCIONARIO_EXCEPCIONES_BASE: Record<string, string> = {
   michael: "maicol",
   maicol: "maicol",
   william: "wiliam",
@@ -106,7 +112,7 @@ export const DICCIONARIO_EXCEPCIONES_FONETICO: Record<string, string> = {
   chacon: "chacón",
   garzon: "garzón",
   pinzon: "pinzón",
-  alzate: "álzate",
+  alzate: "alzate",
   sepulveda: "sepúlveda",
   aristizabal: "aristizábal",
   pelaez: "peláez",
@@ -132,7 +138,7 @@ export const DICCIONARIO_EXCEPCIONES_FONETICO: Record<string, string> = {
   pabon: "pabón",
   paez: "páez",
   quinones: "quiñones",
-  quiroz: "quiróz",
+  quiroz: "quiroz",
   rios: "ríos",
   roldan: "roldán",
   santamaria: "santamaría",
@@ -149,6 +155,57 @@ export const DICCIONARIO_EXCEPCIONES_FONETICO: Record<string, string> = {
   betancur: "betancur",
   betancourt: "betancur",
 };
+
+function mergePhoneticLayers(
+  base: Record<string, string>,
+  layers: Record<string, string>[],
+): { merged: Record<string, string>; skippedConflicts: string[] } {
+  const merged = { ...base };
+  const skippedConflicts: string[] = [];
+  for (const layer of layers) {
+    for (const [key, value] of Object.entries(layer)) {
+      if (key in merged) {
+        if (merged[key] !== value) skippedConflicts.push(key);
+        continue;
+      }
+      merged[key] = value;
+    }
+  }
+  return { merged, skippedConflicts };
+}
+
+const { merged: _MERGED_DICCIONARIO, skippedConflicts: DICCIONARIO_CONFLICTOS_PRESERVADOS } =
+  mergePhoneticLayers(DICCIONARIO_EXCEPCIONES_BASE, [
+    DICCIONARIO_AMPLIADO_APELLIDOS,
+    DICCIONARIO_AMPLIADO_NOMBRES,
+    DICCIONARIO_AMPLIADO_FONETICA_AUDIO,
+  ]);
+
+/**
+ * Diccionario completo TTS (base + ampliación colombiana). Clave sin tildes, minúsculas.
+ */
+export const DICCIONARIO_EXCEPCIONES_FONETICO: Record<string, string> = _MERGED_DICCIONARIO;
+
+/** Claves nuevas cuya variante ampliada se omitió porque la base ya tenía otra forma. */
+export const DICCIONARIO_CONFLICTOS_OMITIDOS = DICCIONARIO_CONFLICTOS_PRESERVADOS;
+
+export function estadisticasDiccionarioFonetico(): {
+  base: number;
+  ampliadoApellidos: number;
+  ampliadoNombres: number;
+  ampliadoFonetica: number;
+  total: number;
+  conflictosPreservados: string[];
+} {
+  return {
+    base: Object.keys(DICCIONARIO_EXCEPCIONES_BASE).length,
+    ampliadoApellidos: Object.keys(DICCIONARIO_AMPLIADO_APELLIDOS).length,
+    ampliadoNombres: Object.keys(DICCIONARIO_AMPLIADO_NOMBRES).length,
+    ampliadoFonetica: Object.keys(DICCIONARIO_AMPLIADO_FONETICA_AUDIO).length,
+    total: Object.keys(DICCIONARIO_EXCEPCIONES_FONETICO).length,
+    conflictosPreservados: [...DICCIONARIO_CONFLICTOS_OMITIDOS],
+  };
+}
 
 /** @deprecated Usar `DICCIONARIO_EXCEPCIONES_FONETICO`. */
 export const DICCIONARIO_NOMBRES_FONETICO = DICCIONARIO_EXCEPCIONES_FONETICO;

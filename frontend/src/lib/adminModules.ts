@@ -87,6 +87,13 @@ export const ADMIN_MODULE_CATALOG: AdminModuleDef[] = [
     ruta: "/admin/digiturno/recepcion/asignacion",
   },
   {
+    modulo_key: "recepcion-usuarios",
+    nombre: "Gestión de usuarios recepción",
+    sistema: "DIGITURNO",
+    categoria: "Configuración Digiturno",
+    ruta: "/admin/digiturno/recepcion/usuarios",
+  },
+  {
     modulo_key: "ventanillas",
     nombre: "Ventanillas",
     sistema: "DIGITURNO",
@@ -140,7 +147,8 @@ const ROUTE_RULES: { prefix: string; keys: string[] }[] = [
   { prefix: "/admin/digiturno/trazabilidad", keys: ["trazabilidad", "trazabilidad-resumen", "trazabilidad-pacientes"] },
   { prefix: "/admin/digiturno/ventanillas/asignacion", keys: ["ventanillas-asignacion", "ventanillas"] },
   { prefix: "/admin/digiturno/ventanillas", keys: ["ventanillas-gestion", "ventanillas"] },
-  { prefix: "/admin/digiturno/recepcion", keys: ["recepcion-admin"] },
+  { prefix: "/admin/digiturno/recepcion/usuarios", keys: ["recepcion-usuarios", "recepcion-admin"] },
+  { prefix: "/admin/digiturno/recepcion", keys: ["recepcion-asignacion", "recepcion-admin"] },
   { prefix: "/admin/pantalla-video", keys: ["pantalla_video"] },
   { prefix: "/admin/ocupacion-vivo", keys: ["ocupacion_vivo"] },
   { prefix: "/admin/auditoria", keys: ["auditoria"] },

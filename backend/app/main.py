@@ -23,6 +23,7 @@ from app.routers import (
     digiturno_trazabilidad_admin,
     digiturno_produccion_autorizaciones_admin,
     digiturno_promedio_especialidad_admin,
+    recepcion_usuarios_admin,
     locations,
     medicos,
     pantallas,
@@ -92,6 +93,7 @@ app.include_router(digiturno.router)
 app.include_router(digiturno_trazabilidad_admin.router)
 app.include_router(digiturno_produccion_autorizaciones_admin.router)
 app.include_router(digiturno_promedio_especialidad_admin.router)
+app.include_router(recepcion_usuarios_admin.router)
 app.include_router(websocket_routes.router)
 
 

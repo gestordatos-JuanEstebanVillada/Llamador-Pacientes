@@ -578,7 +578,12 @@ export function TrazabilidadPacientesView() {
                       </button>
                       <div className="text-xs text-slate-500">{p.sede_nombre}</div>
                     </td>
-                    <td className="px-3 py-3 tabular-nums whitespace-nowrap">{p.cedula}</td>
+                    <td className="px-3 py-3 tabular-nums whitespace-nowrap">
+                      {p.cedula?.trim() &&
+                      p.cedula.trim().toUpperCase() !== "SIN_CEDULA"
+                        ? p.cedula.trim()
+                        : "Sin cédula"}
+                    </td>
                     <td className="px-3 py-3">
                       <div className="text-xs font-medium whitespace-nowrap text-slate-700">
                         {fmtHora(p.hora_recepcion)} → {finRecCol ? fmtHora(finRecCol) : "Pendiente"}

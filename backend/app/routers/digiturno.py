@@ -62,6 +62,8 @@ from app.services.digiturno_service import (
 )
 from app.services.audit_service import registrar_auditoria
 from app.services.digiturno_paciente_service import consultar_paciente_por_cedula
+from app.services import recepcion_usuarios_config_service as ruc_svc
+from app.schemas.recepcion_usuarios_config import RecepcionMiConfigOut
 from app.services import digiturno_service as svc
 from app.services import digiturno_recepcion_puesto as recep_svc
 from app.services.digiturno_produccion_facturacion_service import produccion_facturacion
@@ -579,6 +581,19 @@ async def post_turno(
     db: Session = Depends(get_db),
     user: Usuario = Depends(require_recepcion),
 ):
+    pedir_cedula = ruc_svc.effective_pedir_cedula(user)
+    cedula_raw = (body.paciente_cedula or "").strip()
+    if pedir_cedula and not cedula_raw:
+        raise HTTPException(status_code=400, detail="Ingrese la cédula del paciente")
+    try:
+        ruc_svc.assert_sede_sala_permitida(
+            user, sede_id=body.sede_id, sala_id=body.sala_id
+        )
+    except HTTPException:
+        raise
+    nombre_paciente = (body.paciente_nombre or "").strip() or None
+    if not cedula_raw:
+        nombre_paciente = None
     try:
         turno = svc.emitir_turno(
             db,
@@ -587,8 +602,8 @@ async def post_turno(
             letra_id=body.letra_id,
             prioridad_id=body.prioridad_id,
             tiene_tiempo_limite=body.tiene_tiempo_limite,
-            paciente_cedula=body.paciente_cedula,
-            paciente_nombre=body.paciente_nombre,
+            paciente_cedula=cedula_raw,
+            paciente_nombre=nombre_paciente,
             observaciones=body.observaciones,
             recepcionista_id=user.id,
         )
@@ -1194,6 +1209,16 @@ async def delete_todas_letras_recepcion(
     )
     db.commit()
     return {"ok": True}
+
+
+@router.get("/recepcion/mi-config", response_model=RecepcionMiConfigOut)
+def get_recepcion_mi_config(
+    response: Response,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_recepcion),
+):
+    response.headers["Cache-Control"] = "no-store"
+    return RecepcionMiConfigOut(**ruc_svc.mi_config(db, user))
 
 
 @router.post("/recepcion/desconectar", response_model=MessageOut)

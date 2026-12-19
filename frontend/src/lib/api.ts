@@ -599,6 +599,43 @@ export const api = {
         body: JSON.stringify(body),
       }),
 
+    recepcionMiConfig: (token: string) =>
+      apiFetch<import("../types").RecepcionMiConfig>("/api/digiturno/recepcion/mi-config", {
+        headers: authHeaders(token),
+        cache: "no-store",
+      }),
+
+    recepcionUsuariosAdminList: (token: string) =>
+      apiFetch<import("../types").RecepcionUsuariosAdminList>(
+        "/api/admin/digiturno/recepcion-usuarios",
+        { headers: authHeaders(token), cache: "no-store" },
+      ),
+
+    saveRecepcionUsuarioConfig: (
+      token: string,
+      username: string,
+      body: import("../types").RecepcionUsuarioConfigEntry,
+    ) =>
+      apiFetch<import("../types").RecepcionUsuarioConfigEntry>(
+        `/api/admin/digiturno/recepcion-usuarios/${encodeURIComponent(username)}`,
+        {
+          method: "PUT",
+          headers: authHeaders(token),
+          body: JSON.stringify({
+            todas_sedes_salas: body.todas_sedes_salas,
+            sedes_permitidas: body.sedes_permitidas,
+            salas_permitidas: body.salas_permitidas,
+            pedir_cedula: body.pedir_cedula,
+          }),
+        },
+      ),
+
+    resetRecepcionUsuarioConfig: (token: string, username: string) =>
+      apiFetch<import("../types").RecepcionUsuarioConfigEntry>(
+        `/api/admin/digiturno/recepcion-usuarios/${encodeURIComponent(username)}`,
+        { method: "DELETE", headers: authHeaders(token) },
+      ),
+
     listTurnosHoy: (
       token: string,
       params: { sedeId: number; salaId?: number; estado?: string; busqueda?: string },

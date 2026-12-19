@@ -8,6 +8,7 @@ import { CustomSelect } from "../../ui/CustomSelect";
 import { api } from "../../../lib/api";
 import { buildAsignacionRecepcionesResumen } from "./buildAsignacionRecepcionesResumen";
 import { LetrasCatalogoAsignacionSection } from "./LetrasCatalogoAsignacionSection";
+import { RecepcionAdminSubnav } from "./RecepcionAdminSubnav";
 import { ResumenAsignacionRecepciones } from "./ResumenAsignacionRecepciones";
 import type {
   DigiturnoAsignacionRecepciones,
@@ -209,7 +210,8 @@ export function RecepcionLetraAsignacionPanel({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 p-6">
+      <RecepcionAdminSubnav />
       <div>
         <h2 className="text-2xl font-semibold text-slate-800">Recepción por piso / sala</h2>
         <p className="mt-1 text-sm text-slate-500">

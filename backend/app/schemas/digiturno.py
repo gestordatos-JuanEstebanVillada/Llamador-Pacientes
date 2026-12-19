@@ -98,7 +98,7 @@ class TurnoCreate(BaseModel):
     letra_id: int
     prioridad_id: int
     tiene_tiempo_limite: bool = False
-    paciente_cedula: str = Field(..., min_length=1, max_length=50)
+    paciente_cedula: str = Field(default="", max_length=50)
     paciente_nombre: str | None = Field(None, max_length=300)
     observaciones: str | None = Field(None, max_length=1000)
 

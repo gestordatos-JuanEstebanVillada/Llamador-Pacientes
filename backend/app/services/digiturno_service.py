@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 from datetime import date, datetime, timedelta
 from threading import Lock
@@ -16,6 +17,11 @@ from app.services.digiturno_ventanilla_kind import (
     display_puesto_nombre,
     is_facturacion_numero,
     is_recepcion_numero,
+)
+from app.utils.digiturno_cedula import (
+    cedula_para_persistir,
+    cedula_para_respuesta_api,
+    es_cedula_sin_registro_almacenada,
 )
 from app.models.entities import (
     DigiturnoLetraAtencion,
@@ -373,6 +379,8 @@ def _assert_ventanilla_puede_llamar(
 TV_EXPIRY_SECONDS = 45
 MAX_FICHA_RETRIES = 8
 
+logger = logging.getLogger(__name__)
+
 _ESTADOS_FINALES = ("FINALIZADO", "NO_PRESENTADO", "ANULADO")
 
 
@@ -414,7 +422,7 @@ def turno_to_dict(turno: DigiturnoTurno, *, now: datetime | None = None) -> dict
         "fecha_operacion": turno.fecha_operacion,
         "numero_ficha": turno.numero_ficha,
         "codigo_ficha": turno.codigo_ficha,
-        "paciente_cedula": turno.paciente_cedula,
+        "paciente_cedula": cedula_para_respuesta_api(turno.paciente_cedula),
         "paciente_nombre": turno.paciente_nombre,
         "ventanilla_id": turno.ventanilla_id,
         "estado": _estado_canon(turno.estado),
@@ -939,8 +947,8 @@ def emitir_turno(
         raise ValueError("La letra/EPS no está habilitada para esta sala destino")
     fecha_op = fecha_operacion_hoy()
     now = now_bogota()
-    cedula = paciente_cedula.strip()
-    if not (paciente_nombre or "").strip():
+    cedula = cedula_para_persistir(paciente_cedula)
+    if not es_cedula_sin_registro_almacenada(cedula) and not (paciente_nombre or "").strip():
         from app.services.digiturno_paciente_nombre_resolver import resolver_nombre_paciente_oracle
 
         try:
@@ -978,7 +986,20 @@ def emitir_turno(
         except IntegrityError as exc:
             db.rollback()
             last_error = exc
+            logger.warning(
+                "IntegrityError emitir_turno sede_id=%s sala_id=%s letra_id=%s numero_intento",
+                sede_id,
+                sala_id,
+                letra_id,
+                exc_info=exc,
+            )
             continue
+    logger.exception(
+        "emitir_turno: agotados reintentos de consecutivo sede_id=%s letra_id=%s",
+        sede_id,
+        letra_id,
+        exc_info=last_error,
+    )
     raise ValueError("No se pudo generar el consecutivo de ficha") from last_error
 
 

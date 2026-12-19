@@ -21,6 +21,7 @@ import { LlamadoAutomaticoVentanillaModal } from "./LlamadoAutomaticoVentanillaM
 import { salaKeyFor } from "./salaListaColapsable";
 import { VentanillaLetraAsignacionPanel } from "./VentanillaLetraAsignacionPanel";
 import { RecepcionLetraAsignacionPanel } from "./RecepcionLetraAsignacionPanel";
+import { RecepcionUsuariosGestionPanel } from "./RecepcionUsuariosGestionPanel";
 import { api } from "../../../lib/api";
 import { formatHoraAmPm, todayIsoBogota } from "../../../lib/dateBogota";
 import { buildVisiblePages } from "../../../lib/pagination";
@@ -294,6 +295,10 @@ export function DigiturnoAdminRoutes({
       <Route
         path="recepcion/asignacion"
         element={<RecepcionLetraAsignacionPanel token={token} sedes={sedes} salas={salas} />}
+      />
+      <Route
+        path="recepcion/usuarios"
+        element={<RecepcionUsuariosGestionPanel token={token} />}
       />
     </Routes>
   );

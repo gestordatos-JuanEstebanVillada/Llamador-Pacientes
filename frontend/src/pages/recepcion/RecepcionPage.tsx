@@ -24,6 +24,7 @@ import {
 } from "../../constants/storage";
 import { useAuth } from "../../context/AuthContext";
 import { useSedeSalaCatalog } from "../../hooks/useSedeSalaCatalog";
+import { useRecepcionConfigWs } from "../../hooks/useRecepcionConfigWs";
 import { api } from "../../lib/api";
 import { formatDigiturnoTimeBogota, todayIsoBogota } from "../../lib/dateBogota";
 import { formatVentanillaLabel } from "../../lib/formatVentanillaLabel";
@@ -39,6 +40,7 @@ import type {
   DigiturnoPrioridad,
   DigiturnoTurno,
   PacienteDigiturnoConsulta,
+  RecepcionMiConfig,
   Sala,
 } from "../../types";
 
@@ -62,6 +64,81 @@ function etiquetaVentanillaFicha(turno: DigiturnoTurno): string | null {
   return null;
 }
 const FICHAS_POLL_MS = 20_000;
+
+const RECEPCION_GENERAR_FICHA_VALIDACION_TOAST_ID = "recepcion-generar-ficha-validacion";
+
+const CEDULA_SIN_REGISTRO_STORAGE = "SIN_CEDULA";
+
+function etiquetaCedulaFicha(c?: string | null): string {
+  const t = (c ?? "").trim();
+  if (!t || t.toUpperCase() === CEDULA_SIN_REGISTRO_STORAGE) return "Sin cédula";
+  return t;
+}
+
+function mensajeValidacionGenerarFicha(input: {
+  cfg: RecepcionStoredConfig | null;
+  cedula: string;
+  salaDestinoId: number | null;
+  letraId: number | null;
+  prioridadId: number | null;
+  pedirCedula: boolean;
+}): string | null {
+  const partes: string[] = [];
+  if (!input.cfg) partes.push("seleccionar la sede del puesto");
+  if (input.pedirCedula && !input.cedula.trim()) partes.push("ingresar la cédula");
+  if (input.salaDestinoId == null) partes.push("seleccionar la sala / piso destino");
+  if (input.letraId == null) partes.push("seleccionar la EPS / letra");
+  if (input.prioridadId == null) partes.push("seleccionar la prioridad");
+  if (partes.length === 0) return null;
+  if (partes.length === 1) {
+    return `No se puede generar la ficha: falta ${partes[0]}.`;
+  }
+  const ultima = partes.pop()!;
+  return `No se puede generar la ficha: falta ${partes.join(", ")} y ${ultima}.`;
+}
+
+function GenerarFichaValidacionToast({
+  message,
+  toastId,
+  visible,
+}: {
+  message: string;
+  toastId: string;
+  visible: boolean;
+}) {
+  return (
+    <div
+      role="alert"
+      aria-live="polite"
+      className={`pointer-events-auto flex max-w-[min(100vw-2rem,26rem)] items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-950 shadow-lg transition-opacity ${
+        visible ? "opacity-100" : "opacity-0"
+      }`}
+    >
+      <span className="min-w-0 flex-1 leading-snug">{message}</span>
+      <button
+        type="button"
+        onClick={() => toast.dismiss(toastId)}
+        className="shrink-0 rounded-lg p-1 text-amber-800 hover:bg-amber-100 focus:outline-none focus:ring-2 focus:ring-amber-300"
+        aria-label="Cerrar aviso"
+      >
+        <X className="h-4 w-4" aria-hidden />
+      </button>
+    </div>
+  );
+}
+
+function showGenerarFichaValidacionToast(message: string) {
+  toast.custom(
+    (t) => (
+      <GenerarFichaValidacionToast message={message} toastId={t.id} visible={t.visible} />
+    ),
+    {
+      id: RECEPCION_GENERAR_FICHA_VALIDACION_TOAST_ID,
+      duration: 4_500,
+      position: "top-right",
+    },
+  );
+}
 
 const RECEPCION_GUIDE_STEPS: GuideStepItem[] = [
   {
@@ -203,6 +280,28 @@ export default function RecepcionPage() {
   const [ventanillaDestinoReasignKey, setVentanillaDestinoReasignKey] = useState("");
   const [cargandoDestinosReasign, setCargandoDestinosReasign] = useState(false);
   const [guardandoReasignDestino, setGuardandoReasignDestino] = useState(false);
+  const [recepcionMiConfig, setRecepcionMiConfig] = useState<RecepcionMiConfig | null>(null);
+
+  const pedirCedula = recepcionMiConfig?.pedir_cedula ?? true;
+  const sinAccesosActivos = recepcionMiConfig?.sin_accesos_activos === true;
+
+  const fetchRecepcionMiConfig = useCallback(async () => {
+    if (!token) return;
+    try {
+      const mc = await api.digiturno.recepcionMiConfig(token);
+      setRecepcionMiConfig(mc);
+    } catch {
+      setRecepcionMiConfig(null);
+    }
+  }, [token]);
+
+  useEffect(() => {
+    void fetchRecepcionMiConfig();
+  }, [fetchRecepcionMiConfig]);
+
+  useRecepcionConfigWs(token, username, () => {
+    void fetchRecepcionMiConfig();
+  });
 
   const noopSala = useCallback(() => {}, []);
   const { sedes } = useSedeSalaCatalog(
@@ -219,11 +318,76 @@ export default function RecepcionPage() {
       setSalasSede([]);
       return;
     }
+    if (recepcionMiConfig) {
+      const sede = recepcionMiConfig.sedes.find((s) => s.id === cfg.sedeId);
+      setSalasSede(
+        (sede?.salas ?? [])
+          .filter((s) => s.activo !== false)
+          .map(
+            (s): Sala => ({
+              id: s.id,
+              sede_id: s.sede_id,
+              nombre: s.nombre,
+              activo: s.activo,
+            }),
+          ),
+      );
+      return;
+    }
     void api
       .getSalas(token, cfg.sedeId)
       .then((rows) => setSalasSede((rows as Sala[]).filter((s) => s.activo !== false)))
       .catch(() => setSalasSede([]));
-  }, [token, cfg?.sedeId]);
+  }, [token, cfg?.sedeId, recepcionMiConfig]);
+
+  const sedesSetup = useMemo(() => {
+    if (!recepcionMiConfig || recepcionMiConfig.sin_accesos_activos) {
+      if (recepcionMiConfig?.sin_accesos_activos) return [];
+      return sedes;
+    }
+    return recepcionMiConfig.sedes.map((s) => ({
+      id: s.id,
+      nombre: s.nombre,
+      activo: s.activo,
+    }));
+  }, [sedes, recepcionMiConfig]);
+
+  useEffect(() => {
+    if (isConfigured || !recepcionMiConfig || recepcionMiConfig.sin_accesos_activos) return;
+    if (sedesSetup.length === 1 && draftSedeId === "") {
+      setDraftSedeId(sedesSetup[0].id);
+    }
+  }, [isConfigured, recepcionMiConfig, sedesSetup, draftSedeId]);
+
+  useEffect(() => {
+    if (salaDestinoId == null || salasSede.length === 0) return;
+    if (!salasSede.some((s) => s.id === salaDestinoId)) {
+      setSalaDestinoId(null);
+      setLetraId(null);
+    }
+  }, [salasSede, salaDestinoId]);
+
+  useEffect(() => {
+    if (salasSede.length === 1) {
+      const onlyId = salasSede[0].id;
+      if (salaDestinoId !== onlyId) setSalaDestinoId(onlyId);
+    }
+  }, [salasSede, salaDestinoId]);
+
+  useEffect(() => {
+    if (!username || !cfg || !recepcionMiConfig) return;
+    const sedePermitida =
+      !recepcionMiConfig.sin_accesos_activos &&
+      recepcionMiConfig.sedes.some((s) => s.id === cfg.sedeId);
+    if (!sedePermitida) {
+      clearRecepcionConfig(username);
+      setCfg(null);
+      setIsConfigured(false);
+      setDraftSedeId("");
+      setSalasSede([]);
+      setSalaDestinoId(null);
+    }
+  }, [username, cfg, recepcionMiConfig]);
 
   const salaNombreById = useMemo(() => {
     const map = new Map<number, string>();
@@ -241,9 +405,13 @@ export default function RecepcionPage() {
       setValidatingSession(false);
       return;
     }
-    if (sedes.length === 0) return;
+    if (recepcionMiConfig === null && sedes.length === 0) return;
 
-    const sede = sedes.find((s) => s.id === stored.sedeId);
+    const allowedSedes =
+      recepcionMiConfig && !recepcionMiConfig.sin_accesos_activos
+        ? recepcionMiConfig.sedes
+        : sedes.map((s) => ({ id: s.id, nombre: s.nombre, activo: s.activo, salas: [] }));
+    const sede = allowedSedes.find((s) => s.id === stored.sedeId) ?? sedes.find((s) => s.id === stored.sedeId);
     if (!sede) {
       clearRecepcionConfig(username);
       setValidatingSession(false);
@@ -254,7 +422,15 @@ export default function RecepcionPage() {
     setIsConfigured(true);
     setDraftSedeId(stored.sedeId);
     setValidatingSession(false);
-  }, [token, username, sedes]);
+  }, [token, username, sedes, recepcionMiConfig]);
+
+  const guideSteps = useMemo(
+    () =>
+      pedirCedula
+        ? RECEPCION_GUIDE_STEPS
+        : RECEPCION_GUIDE_STEPS.filter((s) => s.id !== "cedula"),
+    [pedirCedula],
+  );
 
   useEffect(() => {
     const onPageHide = (event: PageTransitionEvent) => {
@@ -497,7 +673,8 @@ export default function RecepcionPage() {
 
   const puedeGenerarFicha =
     Boolean(cfg) &&
-    Boolean(cedula.trim()) &&
+    !sinAccesosActivos &&
+    (pedirCedula ? Boolean(cedula.trim()) : true) &&
     letraId != null &&
     prioridadId != null &&
     salaDestinoId != null;
@@ -538,8 +715,16 @@ export default function RecepcionPage() {
 
   const conectarRecepcion = async () => {
     if (draftSedeId === "" || !userKey) return;
-    const sede = sedes.find((s) => s.id === draftSedeId);
+    const sede = sedesSetup.find((s) => s.id === draftSedeId) ?? sedes.find((s) => s.id === draftSedeId);
     if (!sede) return;
+    if (
+      recepcionMiConfig &&
+      !recepcionMiConfig.todas_sedes_salas &&
+      !recepcionMiConfig.sedes.some((s) => s.id === sede.id)
+    ) {
+      toast.error("No tiene acceso a esta sede.");
+      return;
+    }
 
     setSavingSede(true);
     try {
@@ -593,12 +778,19 @@ export default function RecepcionPage() {
   const generarFicha = async (e: FormEvent) => {
     e.preventDefault();
     if (generandoFicha) return;
-    if (!cfg || !letraId || !prioridadId || salaDestinoId == null) {
-      toast.error("Complete cédula, sala destino, EPS y prioridad");
+    const avisoValidacion = mensajeValidacionGenerarFicha({
+      cfg,
+      cedula,
+      salaDestinoId,
+      letraId,
+      prioridadId,
+      pedirCedula,
+    });
+    if (avisoValidacion) {
+      showGenerarFichaValidacionToast(avisoValidacion);
       return;
     }
-    if (!cedula.trim()) {
-      toast.error("Ingrese la cédula del paciente");
+    if (!cfg || letraId == null || prioridadId == null || salaDestinoId == null) {
       return;
     }
     const destinoNombre = salaNombreById.get(salaDestinoId) ?? "";
@@ -611,7 +803,7 @@ export default function RecepcionPage() {
         prioridad_id: prioridadId,
         tiene_tiempo_limite: !esSoloTiempoLimite && conTiempoLimite,
         paciente_cedula: cedula.trim(),
-        paciente_nombre: pacienteNombreDetectado,
+        paciente_nombre: cedula.trim() ? pacienteNombreDetectado : null,
       });
       const turnoTicket = { ...turno, sala_nombre: turno.sala_nombre || destinoNombre };
       setTicket(turnoTicket);
@@ -760,23 +952,29 @@ export default function RecepcionPage() {
               paciente al emitir cada ficha.
             </p>
 
-            <label className="mt-6 block text-sm font-medium text-slate-700">
-              1. Sede
-              <CustomSelect
-                className="mt-1"
-                value={draftSedeId}
-                placeholder="Selecciona una sede..."
-                options={[
-                  { value: "", label: "Selecciona una sede..." },
-                  ...sedes.map((s) => ({ value: s.id, label: s.nombre })),
-                ]}
-                onChange={(v) => setDraftSedeId(v === "" ? "" : Number(v))}
-              />
-            </label>
+            {sinAccesosActivos ? (
+              <p className="mt-6 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+                No tienes sedes ni pisos/salas activos asignados. Contacta al administrador.
+              </p>
+            ) : (
+              <label className="mt-6 block text-sm font-medium text-slate-700">
+                1. Sede
+                <CustomSelect
+                  className="mt-1"
+                  value={draftSedeId}
+                  placeholder="Selecciona una sede..."
+                  options={[
+                    { value: "", label: "Selecciona una sede..." },
+                    ...sedesSetup.map((s) => ({ value: s.id, label: s.nombre })),
+                  ]}
+                  onChange={(v) => setDraftSedeId(v === "" ? "" : Number(v))}
+                />
+              </label>
+            )}
 
             <button
               type="button"
-              disabled={!canSave}
+              disabled={!canSave || sinAccesosActivos}
               onClick={() => void conectarRecepcion()}
               className="mt-6 w-full rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
             >
@@ -805,7 +1003,7 @@ export default function RecepcionPage() {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-sm">
-            <InteractiveGuideSwitch steps={RECEPCION_GUIDE_STEPS} />
+            <InteractiveGuideSwitch steps={guideSteps} />
             <button
               type="button"
               data-tour="recepcion-cambiar-sede"
@@ -920,11 +1118,32 @@ export default function RecepcionPage() {
                 </FieldBlock>
               </div>
 
+              {sinAccesosActivos ? (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950"
+                >
+                  No tienes sedes ni pisos/salas activos asignados. Contacta al administrador para
+                  configurar tus accesos.
+                </div>
+              ) : null}
+
               <label
                 data-tour="recepcion-cedula"
                 className="block text-sm font-medium text-slate-700"
               >
-                Cédula del paciente
+                <span className="inline-flex flex-wrap items-center gap-2">
+                  Cédula del paciente
+                  <span
+                    className={`rounded-md px-2 py-0.5 text-xs font-semibold ${
+                      pedirCedula
+                        ? "bg-rose-100 text-rose-800"
+                        : "bg-slate-100 text-slate-600"
+                    }`}
+                  >
+                    {pedirCedula ? "Obligatoria" : "Opcional"}
+                  </span>
+                </span>
                 <CedulaInput
                   value={cedula}
                   onChange={onCedulaChange}
@@ -1059,8 +1278,11 @@ export default function RecepcionPage() {
               <button
                 type="submit"
                 data-tour="recepcion-generar-ficha"
-                disabled={!puedeGenerarFicha || generandoFicha}
-                className="w-full rounded-xl bg-[#E11D48] py-3.5 text-base font-semibold text-white hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={generandoFicha}
+                aria-disabled={!puedeGenerarFicha || generandoFicha}
+                className={`w-full rounded-xl bg-[#E11D48] py-3.5 text-base font-semibold text-white hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-50 ${
+                  !puedeGenerarFicha && !generandoFicha ? "cursor-not-allowed opacity-50" : ""
+                }`}
               >
                 {generandoFicha ? (
                   <span className="inline-flex items-center justify-center gap-2">
@@ -1208,7 +1430,9 @@ export default function RecepcionPage() {
                                         </td>
                                         <td className="px-4 py-3">
                                           <h4 className="font-medium text-slate-800">{t.paciente_nombre ?? "—"}</h4>
-                                          <div className="text-xs text-slate-500">{t.paciente_cedula ?? "—"}</div>
+                                          <div className="text-xs text-slate-500">
+                                            {etiquetaCedulaFicha(t.paciente_cedula)}
+                                          </div>
                                         </td>
                                         <td className="px-4 py-3">
                                           <span className="inline-flex max-w-[12rem] rounded-lg bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
@@ -1384,7 +1608,7 @@ export default function RecepcionPage() {
             Ficha{" "}
             <span className="font-semibold text-rose-600">{reasignarDestino.codigo_ficha}</span>
             {" · "}
-            CC {reasignarDestino.paciente_cedula || "—"}
+            CC {etiquetaCedulaFicha(reasignarDestino.paciente_cedula)}
             {" · "}
             Sala actual:{" "}
             <span className="font-medium">
