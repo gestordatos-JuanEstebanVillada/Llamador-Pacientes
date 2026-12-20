@@ -294,6 +294,38 @@ function elapsedSecondsFromInicio(inicioMs: number): number {
   return Math.max(0, Math.floor((Date.now() - inicioMs) / 1000));
 }
 
+type AtencionMonoAnchor = {
+  turnoId: number;
+  perfMs: number;
+  baseElapsed: number;
+};
+
+function elapsedAtencionConAnclaMono(
+  anchor: AtencionMonoAnchor | null,
+  turnoId: number | undefined,
+  fallbackInicioMs: number | null,
+): number {
+  if (anchor && turnoId != null && anchor.turnoId === turnoId) {
+    return (
+      anchor.baseElapsed +
+      Math.max(0, Math.floor((performance.now() - anchor.perfMs) / 1000))
+    );
+  }
+  if (fallbackInicioMs == null) return 0;
+  return elapsedSecondsFromInicio(fallbackInicioMs);
+}
+
+function baseSegundosAtencionDesdeTurno(
+  turno: DigiturnoTurno,
+  inicioMs: number | null,
+): number {
+  if (turno.segundos_en_atencion != null && Number.isFinite(turno.segundos_en_atencion)) {
+    return Math.max(0, Math.floor(turno.segundos_en_atencion));
+  }
+  if (inicioMs == null) return 0;
+  return Math.max(0, Math.floor((Date.now() - inicioMs) / 1000));
+}
+
 function toastFacturacion(title: string, message: string, variant: ToastFacturacionVariant) {
   const accent =
     variant === "success"
@@ -405,6 +437,7 @@ export default function FacturacionPage() {
   const tiempoEsperaRef = useRef(tiempoEsperaSegundos);
   const autoCountdownRef = useRef<number | null>(null);
   const turnoActualRef = useRef(turnoActual);
+  const atencionMonoRef = useRef<AtencionMonoAnchor | null>(null);
   const sinLetrasAsignadasRef = useRef(sinLetrasAsignadas);
   const isAutoCallingRef = useRef(false);
   const autoIntervalRef = useRef<number | null>(null);
@@ -462,9 +495,24 @@ export default function FacturacionPage() {
   };
 
   const aplicarTurnoActivo = useCallback(
-    (turno: DigiturnoTurno) => {
+    (turno: DigiturnoTurno, opts?: { forzarAnclaMono?: boolean }) => {
       const turnoNorm = withEstadoNormalizado(turno);
       const inicio = resolverInicioAtencionMs(turnoNorm);
+      const enAtencion =
+        normalizeEstadoTurno(turnoNorm.estado) === ESTADO_EN_ATENCION_FACTURACION;
+      const prevMono = atencionMonoRef.current;
+      if (enAtencion && inicio != null) {
+        const base = baseSegundosAtencionDesdeTurno(turnoNorm, inicio);
+        if (opts?.forzarAnclaMono || prevMono?.turnoId !== turnoNorm.id) {
+          atencionMonoRef.current = {
+            turnoId: turnoNorm.id,
+            perfMs: performance.now(),
+            baseElapsed: base,
+          };
+        }
+      } else {
+        atencionMonoRef.current = null;
+      }
       turnoActualRef.current = turnoNorm;
       setTurnoActual(turnoNorm);
       setAtencionInicioMs(inicio);
@@ -920,7 +968,10 @@ export default function FacturacionPage() {
       setElapsedSeconds(0);
       return;
     }
-    const tick = () => setElapsedSeconds(elapsedSecondsFromInicio(atencionInicioMs));
+    const tick = () =>
+      setElapsedSeconds(
+        elapsedAtencionConAnclaMono(atencionMonoRef.current, turnoActual?.id, atencionInicioMs),
+      );
     tick();
     const id = window.setInterval(tick, 1_000);
     return () => window.clearInterval(id);
@@ -966,6 +1017,7 @@ export default function FacturacionPage() {
   );
 
   const clearTurnoActivo = useCallback(() => {
+    atencionMonoRef.current = null;
     turnoActualRef.current = null;
     setTurnoActual(null);
     setAtencionInicioMs(null);
@@ -1215,8 +1267,7 @@ export default function FacturacionPage() {
       const inicioMs = turno.fecha_inicio_fact
         ? parseDigiturnoTimestamp(turno.fecha_inicio_fact).getTime()
         : Date.now();
-      aplicarTurnoActivo(turno);
-      setAtencionInicioMs(inicioMs);
+      aplicarTurnoActivo(turno, { forzarAnclaMono: true });
       if (username) persistTurnoActivoSession(username, turno, inicioMs, cfg?.ventanillaId);
       await reloadCola();
       toastFacturacion(

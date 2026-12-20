@@ -1,3 +1,4 @@
+import logging
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
@@ -61,6 +62,7 @@ from app.services.digiturno_service import (
     TurnoReservadoOtraVentanillaError,
 )
 from app.services.audit_service import registrar_auditoria
+from app.services import digiturno_auditoria_detalle as aud_det
 from app.services.digiturno_paciente_service import consultar_paciente_por_cedula
 from app.services import recepcion_usuarios_config_service as ruc_svc
 from app.schemas.recepcion_usuarios_config import RecepcionMiConfigOut
@@ -76,6 +78,24 @@ from app.services.digiturno_ventanilla_kind import display_puesto_nombre
 from app.websocket.manager import sala_manager
 
 router = APIRouter(prefix="/api/digiturno", tags=["digiturno"])
+logger = logging.getLogger(__name__)
+
+
+async def _auditar_digiturno_operacion(
+    db: Session,
+    user: Usuario,
+    accion: str,
+    detalle: str,
+) -> None:
+    try:
+        await registrar_auditoria(db, user, "DIGITURNO", accion, detalle)
+        db.commit()
+    except Exception:
+        logger.exception(
+            "Fallo al registrar auditoría DIGITURNO accion=%s usuario=%s",
+            accion,
+            user.username,
+        )
 
 _ORIGEN_REASIGN_RECEPCION = "recepcion"
 _ORIGEN_REASIGN_FACTURACION = "facturacion"
@@ -614,7 +634,12 @@ async def post_turno(
         user,
         "DIGITURNO",
         "EMITIR_FICHA",
-        f"Ficha {turno.codigo_ficha} cédula {turno.paciente_cedula}",
+        aud_det.detalle_emitir_ficha(
+            db,
+            turno,
+            sede_id=body.sede_id,
+            sala_id=body.sala_id,
+        ),
     )
     db.commit()
     await _notify_cola(
@@ -1413,7 +1438,7 @@ async def post_rellamar_tv(
 async def post_iniciar_atencion(
     turno_id: int,
     db: Session = Depends(get_db),
-    _: Usuario = Depends(require_facturacion),
+    user: Usuario = Depends(require_facturacion),
 ):
     try:
         turno = svc.iniciar_atencion(db, turno_id)
@@ -1421,6 +1446,12 @@ async def post_iniciar_atencion(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await _auditar_digiturno_operacion(
+        db,
+        user,
+        aud_det.ACCION_INICIAR_ATENCION,
+        aud_det.detalle_iniciar_atencion(db, turno),
+    )
     await _notify_cola(turno.sala_id, sede_id=turno.sede_id)
     return _turno_out(turno)
 
@@ -1437,6 +1468,12 @@ async def post_finalizar_facturacion(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await _auditar_digiturno_operacion(
+        db,
+        user,
+        aud_det.accion_finalizar_atencion(user.rol),
+        aud_det.detalle_finalizar_atencion(db, turno),
+    )
     await _notify_cola(turno.sala_id, sede_id=turno.sede_id)
     return _turno_out(turno)
 

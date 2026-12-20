@@ -301,6 +301,7 @@ class TurnoOut(BaseModel):
     ventanilla_origen_nombre: str | None = None
     ventanilla_destino_id: int | None = None
     ventanilla_destino_nombre: str | None = None
+    segundos_en_atencion: int | None = None
 
     model_config = {"from_attributes": True}
 

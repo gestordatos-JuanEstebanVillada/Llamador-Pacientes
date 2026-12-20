@@ -566,6 +566,8 @@ export interface DigiturnoTurno {
   ventanilla_origen_nombre?: string | null;
   ventanilla_destino_id?: number | null;
   ventanilla_destino_nombre?: string | null;
+  /** Segundos en atención (reloj servidor Bogotá); solo en EN_ATENCION_FACTURACION. */
+  segundos_en_atencion?: number | null;
 }
 
 export interface CitaCncitConsulta {

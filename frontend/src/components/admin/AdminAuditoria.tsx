@@ -303,7 +303,9 @@ export function AdminAuditoria({ token, contexto = "LLAMADOR" }: AdminAuditoriaP
                       <td className="px-4 py-3">{rolLabel(row.rol_usuario)}</td>
                       <td className="px-4 py-3">{row.modulo}</td>
                       <td className="px-4 py-3">{row.accion}</td>
-                      <td className="px-4 py-3 max-w-md">{row.detalles ?? "—"}</td>
+                      <td className="px-4 py-3 max-w-xl break-words whitespace-normal">
+                        {row.detalles ?? "—"}
+                      </td>
                     </tr>
                   ))
                 )}

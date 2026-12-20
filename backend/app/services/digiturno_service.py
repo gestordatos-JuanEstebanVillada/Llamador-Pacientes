@@ -43,7 +43,7 @@ from app.services.digiturno_facturacion_conexion_service import (
     cerrar_pausas_usuario,
     ventanilla_esta_pausada,
 )
-from app.utils.timezone import naive_bogota_to_aware
+from app.utils.timezone import naive_bogota_to_aware, now_bogota_naive, sec_between_nonneg
 
 _ESTADOS_TURNO_ACTIVO_VENTANILLA = ("LLAMADO_FACTURACION", "EN_ATENCION_FACTURACION")
 
@@ -447,6 +447,11 @@ def turno_to_dict(turno: DigiturnoTurno, *, now: datetime | None = None) -> dict
         "ventanilla_nombre": _ventanilla_etiqueta(vent),
         "minutos_espera": minutos,
         "observaciones": _strip_reasign_meta(turno.observaciones),
+        "segundos_en_atencion": (
+            sec_between_nonneg(now_bogota_naive(), turno.fecha_inicio_fact)
+            if _es_en_atencion_facturacion(turno.estado) and turno.fecha_inicio_fact
+            else None
+        ),
         **_reasign_fields_from_turno(turno),
     }
 
