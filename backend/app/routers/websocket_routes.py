@@ -23,6 +23,7 @@ from app.services import pantalla_video_service as pvs
 from app.services.pantalla_video_notify import notify_admin_pantalla_video_status
 from app.websocket.digiturno_ventanilla_presence import digiturno_ventanilla_presence
 from app.websocket.recepcion_usuarios_hub import recepcion_usuarios_hub
+from app.websocket.monitoreo_hub import monitoreo_hub
 from app.websocket.ws_utils import ClientDisconnected, ws_is_connected, ws_safe_send
 
 router = APIRouter(tags=["websocket"])
@@ -30,6 +31,44 @@ settings = get_settings()
 logger = logging.getLogger(__name__)
 
 _WS_GONE = (WebSocketDisconnect, ClientDisconnected, ConnectionError, RuntimeError)
+
+
+async def _notify_monitoreo_presencia_operador(user_id: int) -> None:
+    from app.models.entities import DigiturnoVentanilla
+    from app.services.digiturno_operador_sesion_service import (
+        iniciar_sesion_operativa,
+        presencia_debe_reiniciarse,
+    )
+    from app.websocket.monitoreo_hub import notify_monitoreo_actualizado
+
+    db: Session = SessionLocal()
+    try:
+        if presencia_debe_reiniciarse(user_id):
+            user = db.get(Usuario, user_id)
+            vent = (
+                db.query(DigiturnoVentanilla)
+                .filter(
+                    DigiturnoVentanilla.usuario_actual_id == user_id,
+                    DigiturnoVentanilla.activo == 1,
+                )
+                .first()
+            )
+            if user and vent:
+                sede_id = db.query(Sala.sede_id).filter(Sala.id == vent.sala_id).scalar()
+                iniciar_sesion_operativa(
+                    db,
+                    user,
+                    ventanilla_id=vent.id,
+                    sede_id=int(sede_id) if sede_id is not None else None,
+                    sala_id=vent.sala_id,
+                    nueva_presencia=True,
+                )
+                db.commit()
+        await notify_monitoreo_actualizado()
+    except Exception:
+        logger.debug("monitoreo presencia ws user_id=%s", user_id, exc_info=True)
+    finally:
+        db.close()
 
 
 def _user_from_ws_token(token: str, db: Session) -> Usuario | None:
@@ -74,6 +113,13 @@ def _authenticate_digiturno_operativo_token(token: str, db: Session) -> Usuario 
 def _authenticate_admin_panel_token(token: str, db: Session) -> Usuario | None:
     user = _user_from_ws_token(token, db)
     if not user or user.rol not in ("ADMIN", "GESTOR"):
+        return None
+    return user
+
+
+def _authenticate_admin_only_token(token: str, db: Session) -> Usuario | None:
+    user = _user_from_ws_token(token, db)
+    if not user or user.rol != "ADMIN":
         return None
     return user
 
@@ -261,6 +307,7 @@ async def digiturno_sala_websocket(
         joined = True
         if operativo_user_id is not None:
             digiturno_ventanilla_presence.register_connection(operativo_user_id)
+            asyncio.create_task(_notify_monitoreo_presencia_operador(operativo_user_id))
 
         if not await ws_safe_send(
             websocket,
@@ -510,6 +557,45 @@ async def recepcion_config_websocket(
             ping_task.cancel()
         if username:
             await recepcion_usuarios_hub.disconnect(username, websocket)
+
+
+@router.websocket("/ws/admin/digiturno/monitoreo")
+async def monitoreo_websocket(
+    websocket: WebSocket,
+    token: str = Query(..., description="JWT rol ADMIN"),
+):
+    db: Session = SessionLocal()
+    try:
+        user = _authenticate_admin_only_token(token, db)
+        if not user:
+            await websocket.close(code=4403)
+            return
+    finally:
+        db.close()
+
+    joined = False
+    ping_task: asyncio.Task | None = None
+    try:
+        await monitoreo_hub.connect(websocket)
+        joined = True
+        ping_task = asyncio.create_task(_ping_loop(websocket, settings.ws_ping_interval))
+        while ws_is_connected(websocket):
+            msg = await websocket.receive_text()
+            if msg.strip().lower() == "ping":
+                if not await ws_safe_send(websocket, json.dumps({"type": "pong"})):
+                    break
+    except WebSocketDisconnect:
+        pass
+    except _WS_GONE:
+        pass
+    finally:
+        if ping_task is not None:
+            ping_task.cancel()
+        if joined:
+            try:
+                await monitoreo_hub.disconnect(websocket)
+            except Exception:
+                pass
 
 
 async def _ping_loop(websocket: WebSocket, interval: int) -> None:

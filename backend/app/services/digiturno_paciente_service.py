@@ -9,6 +9,15 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
 from app.services.agenda_service import today_bogota
+from zoneinfo import ZoneInfo
+
+BOGOTA = ZoneInfo("America/Bogota")
+
+_CITEAD_NOMBRES: dict[str, str] = {
+    "01": "Pereira",
+    "03": "Cartago",
+    "04": "Dosquebradas",
+}
 
 _CEDULAS_BATCH = 500
 
@@ -33,7 +42,9 @@ SELECT
         COALESCE(p.pacap2, ''),
         '[[:space:]]+', ' '
     )) AS nombre_paciente,
-    TRIM(p.pacsex) AS sexo
+    TRIM(p.pacsex) AS sexo,
+    p.pacnac AS pacnac_val,
+    TRIM(TO_CHAR(c.citead)) AS citead_raw
 FROM cncit c
 LEFT JOIN abpac p ON TRIM(c.citcar) = TRIM(p.pacide)
 LEFT JOIN inmed m ON TRIM(TO_CHAR(c.citmed)) = TRIM(TO_CHAR(m.medcod))
@@ -54,6 +65,63 @@ FETCH FIRST 10 ROWS ONLY
 
 def _clean_cedula(cedula: str) -> str:
     return (cedula or "").strip().replace(" ", "")
+
+
+def _hoy_bogota() -> date:
+    return datetime.now(BOGOTA).date()
+
+
+def _parse_pacnac(value: Any) -> date | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    raw = str(value).strip()
+    if not raw or raw in ("00000000", "000000", "0"):
+        return None
+    digits = "".join(ch for ch in raw if ch.isdigit())
+    if len(digits) == 8:
+        try:
+            y, m, d = int(digits[0:4]), int(digits[4:6]), int(digits[6:8])
+            if 1900 <= y <= 2100:
+                return date(y, m, d)
+        except ValueError:
+            pass
+        try:
+            d, m, y = int(digits[0:2]), int(digits[2:4]), int(digits[4:8])
+            if y < 100:
+                y += 1900 if y >= 30 else 2000
+            return date(y, m, d)
+        except ValueError:
+            pass
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%Y/%m/%d"):
+        try:
+            return datetime.strptime(raw[:10], fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def _edad_anios(nacimiento: date | None, hoy: date | None = None) -> int | None:
+    if nacimiento is None:
+        return None
+    ref = hoy or _hoy_bogota()
+    if nacimiento > ref:
+        return None
+    return ref.year - nacimiento.year - ((ref.month, ref.day) < (nacimiento.month, nacimiento.day))
+
+
+def _mapear_citead(codigo: Any) -> tuple[str | None, str | None]:
+    raw = str(codigo or "").strip()
+    if not raw:
+        return None, None
+    norm = raw.zfill(2) if raw.isdigit() else raw
+    nombre = _CITEAD_NOMBRES.get(norm)
+    if not nombre:
+        nombre = f"Sede {norm}"
+    return norm, nombre
 
 
 # Mismo JOIN CNCIT + INESP que consultar cédula; varias cédulas y rango de fechas de cita.
@@ -164,6 +232,9 @@ def consultar_paciente_por_cedula(db: Session, cedula: str) -> dict:
     tipo_documento: str | None = None
     sexo: str | None = None
     eps: str | None = None
+    fecha_nacimiento: str | None = None
+    edad: int | None = None
+    hoy = _hoy_bogota()
 
     for row in rows:
         nom = (row.get("nombre_paciente") or "").strip() or None
@@ -173,6 +244,11 @@ def consultar_paciente_por_cedula(db: Session, cedula: str) -> dict:
             tipo_documento = (row.get("tipo_documento") or "").strip() or None
         if not sexo:
             sexo = (row.get("sexo") or "").strip() or None
+        if fecha_nacimiento is None:
+            nac = _parse_pacnac(row.get("pacnac_val"))
+            if nac:
+                fecha_nacimiento = nac.isoformat()
+                edad = _edad_anios(nac, hoy)
 
         hora_12 = (row.get("hora_12") or "").strip()
         hora_24 = (row.get("hora_24") or "").strip()
@@ -187,6 +263,8 @@ def consultar_paciente_por_cedula(db: Session, cedula: str) -> dict:
         if citres and not eps:
             eps = citres
 
+        sede_codigo, sede_nombre = _mapear_citead(row.get("citead_raw"))
+
         citas.append(
             {
                 "hora": hora_display,
@@ -198,6 +276,8 @@ def consultar_paciente_por_cedula(db: Session, cedula: str) -> dict:
                 "citres": citres,
                 "fecha": (row.get("fecha_cita") or "").strip(),
                 "servicio": especialidad,
+                "sede_codigo": sede_codigo,
+                "sede_nombre": sede_nombre,
             }
         )
 
@@ -209,6 +289,8 @@ def consultar_paciente_por_cedula(db: Session, cedula: str) -> dict:
         "paciente_nombre": nombre,
         "nombre_completo": nombre,
         "sexo": sexo,
+        "fecha_nacimiento": fecha_nacimiento,
+        "edad": edad,
         "eps": eps,
         "citas": citas,
         "tiene_cita_hoy": encontrado,

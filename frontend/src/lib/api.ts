@@ -580,6 +580,23 @@ export const api = {
         },
       ),
 
+    getAutoResetConfig: (token: string) =>
+      apiFetch<import("../types").DigiturnoAutoResetConfig>(
+        `/api/digiturno/admin/ventanillas/auto-reset-config?_t=${Date.now()}`,
+        { headers: authHeaders(token), cache: "no-store" },
+      ),
+
+    putAutoResetConfig: (token: string, body: { activo: boolean }) =>
+      apiFetch<import("../types").DigiturnoAutoResetConfig>(
+        "/api/digiturno/admin/ventanillas/auto-reset-config",
+        {
+          method: "PUT",
+          headers: authHeaders(token),
+          body: JSON.stringify(body),
+          cache: "no-store",
+        },
+      ),
+
     deleteVentanilla: (token: string, id: number) =>
       apiFetch(`/api/digiturno/ventanillas/${id}`, {
         method: "DELETE",
@@ -1002,6 +1019,22 @@ export const api = {
       const q = qs.toString();
       return apiFetch<import("../types").ProduccionFacturacionResponse>(
         `/api/digiturno/analitica/produccion-facturacion${q ? `?${q}` : ""}`,
+        { headers: authHeaders(token) },
+      );
+    },
+
+    monitoreoDia: (token: string, fecha?: string) => {
+      const qs = fecha ? `?fecha=${encodeURIComponent(fecha)}` : "";
+      return apiFetch<import("../types").MonitoreoDiaResponse>(
+        `/api/digiturno/analitica/monitoreo/dia${qs}`,
+        { headers: authHeaders(token) },
+      );
+    },
+
+    monitoreoUsuario: (token: string, usuarioId: number, fecha?: string) => {
+      const qs = fecha ? `?fecha=${encodeURIComponent(fecha)}` : "";
+      return apiFetch<import("../types").MonitoreoUsuarioDetalleResponse>(
+        `/api/digiturno/analitica/monitoreo/usuario/${usuarioId}${qs}`,
         { headers: authHeaders(token) },
       );
     },

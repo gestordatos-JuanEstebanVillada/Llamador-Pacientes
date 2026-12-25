@@ -91,6 +91,13 @@ ADMIN_MODULE_CATALOG: tuple[AdminModuleDef, ...] = (
         "Tiempos y analítica",
         "/admin/digiturno/promedio-especialidad",
     ),
+    AdminModuleDef(
+        "monitoreo",
+        "Monitoreo",
+        "DIGITURNO",
+        "Tiempos y analítica",
+        "/admin/digiturno/monitoreo",
+    ),
   # Digiturno — estructura
     AdminModuleDef("digiturno-sedes", "Sedes", "DIGITURNO", "Gestión clínica", "/admin/digiturno/sedes"),
     AdminModuleDef("digiturno-salas", "Salas", "DIGITURNO", "Gestión clínica", "/admin/digiturno/salas"),

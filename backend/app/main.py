@@ -47,6 +47,21 @@ async def _prune_stale_screens_loop() -> None:
             pass
 
 
+async def _auto_reset_medianoche_loop() -> None:
+    from app.database import SessionLocal
+    from app.routers.digiturno import _ensure_daily_auto_reset_y_notificar
+
+    while True:
+        await asyncio.sleep(45)
+        db = SessionLocal()
+        try:
+            await _ensure_daily_auto_reset_y_notificar(db)
+        except Exception:
+            pass
+        finally:
+            db.close()
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     ensure_digiturno_ficha_dia_unique_by_sede()
@@ -57,15 +72,26 @@ async def lifespan(_app: FastAPI):
     ensure_digiturno_prod_aut_config_table()
     ensure_digiturno_prod_aut_letras_table()
     digiturno_ventanilla_presence.set_release_callback(release_user_ventanillas_presence)
+    from app.database import SessionLocal
+    from app.routers.digiturno import _ensure_daily_auto_reset_y_notificar
+
+    db_boot = SessionLocal()
+    try:
+        await _ensure_daily_auto_reset_y_notificar(db_boot)
+    finally:
+        db_boot.close()
     task = asyncio.create_task(_prune_stale_screens_loop())
+    auto_reset_task = asyncio.create_task(_auto_reset_medianoche_loop())
     try:
         yield
     finally:
+        auto_reset_task.cancel()
         task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
+        for t in (auto_reset_task, task):
+            try:
+                await t
+            except asyncio.CancelledError:
+                pass
 
 
 app = FastAPI(title="Llamador de Pacientes", version="1.0.0", lifespan=lifespan)

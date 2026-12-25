@@ -92,6 +92,19 @@ class VentanillaLlamadoAutomaticoUpdate(BaseModel):
     tiempo_espera_segundos: int = Field(15, ge=3, le=7200)
 
 
+class VentanillaAutoResetConfigOut(BaseModel):
+    activo: bool
+    ultimo_reset_fecha: str | None = None
+    ultimo_reset_ts: str | None = None
+    ultimo_reset_cantidad: int = 0
+    proximo_reset_ts: str | None = None
+    server_now: str
+
+
+class VentanillaAutoResetConfigUpdate(BaseModel):
+    activo: bool
+
+
 class TurnoCreate(BaseModel):
     sede_id: int
     sala_id: int
@@ -322,6 +335,8 @@ class CitaCncitOut(BaseModel):
     citres: str | None = None
     fecha: str = ""
     servicio: str | None = None
+    sede_codigo: str | None = None
+    sede_nombre: str | None = None
 
 
 class PacienteConsultaOut(BaseModel):
@@ -331,6 +346,8 @@ class PacienteConsultaOut(BaseModel):
     paciente_nombre: str | None = None
     nombre_completo: str | None = None
     sexo: str | None = None
+    fecha_nacimiento: str | None = None
+    edad: int | None = None
     eps: str | None = None
     citas: list[CitaCncitOut] = []
     tiene_cita_hoy: bool = False

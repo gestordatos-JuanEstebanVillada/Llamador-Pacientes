@@ -8,6 +8,27 @@ export function formatoSexo(sexo: string | null | undefined): string {
   return sexo!.trim();
 }
 
+function formatoFechaNacimiento(iso: string | null | undefined): string | null {
+  const raw = (iso ?? "").trim();
+  if (!raw) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  if (!m) return null;
+  const [, y, mo, d] = m;
+  return `${d}/${mo}/${y}`;
+}
+
+export function etiquetaNacimientoEdad(
+  fechaNacimiento: string | null | undefined,
+  edad: number | null | undefined,
+): string {
+  const fecha = formatoFechaNacimiento(fechaNacimiento);
+  if (!fecha) return "Fecha de nacimiento: No registrada";
+  const edadOk =
+    typeof edad === "number" && Number.isFinite(edad) && edad >= 0 ? edad : null;
+  if (edadOk === null) return `Fecha de nacimiento: ${fecha}`;
+  return `Fecha de nacimiento: ${fecha} y Edad: ${edadOk} años`;
+}
+
 export function etiquetaEstadoCita(estado: string | null | undefined): string {
   const e = (estado ?? "").trim().toUpperCase();
   if (e === "P") return "Programada";
@@ -39,6 +60,9 @@ export function PacienteConsultaCncitPanel({
           <span className="font-mono">{data.cedula}</span>
         </p>
         <p className="mt-1 text-slate-600">Sexo: {formatoSexo(data.sexo)}</p>
+        <p className="mt-1 text-slate-600">
+          {etiquetaNacimientoEdad(data.fecha_nacimiento, data.edad)}
+        </p>
         <p className="mt-1 break-words text-slate-600">
           <span className="font-medium text-slate-700">EPS:</span> {epsLabel}
         </p>
@@ -72,6 +96,10 @@ export function PacienteConsultaCncitPanel({
                     </span>
                   )}
                 </div>
+                <p className="mt-2 text-xs text-slate-700">
+                  <span className="font-medium text-slate-800">Sede:</span>{" "}
+                  {c.sede_nombre?.trim() || "No registrada"}
+                </p>
               </li>
             ))}
           </ul>

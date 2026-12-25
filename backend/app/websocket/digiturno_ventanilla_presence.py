@@ -9,8 +9,8 @@ from typing import Awaitable, Callable
 
 logger = logging.getLogger(__name__)
 
-GRACE_RELEASE_SEC = 6.0
-STALE_HEARTBEAT_SEC = 30.0
+GRACE_RELEASE_SEC = 18.0
+STALE_HEARTBEAT_SEC = 42.0
 
 ReleaseCallback = Callable[[int], Awaitable[None]]
 

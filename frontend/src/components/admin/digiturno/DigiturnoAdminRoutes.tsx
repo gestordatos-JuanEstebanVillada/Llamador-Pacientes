@@ -6,6 +6,7 @@ import { TrazabilidadDigiturnoLayout } from "./TrazabilidadDigiturnoLayout";
 import { ProduccionFacturacionView } from "./ProduccionFacturacionView";
 import { ProduccionAutorizacionesView } from "./ProduccionAutorizacionesView";
 import { PromedioEspecialidadView } from "./PromedioEspecialidadView";
+import { MonitoreoView } from "./MonitoreoView";
 import { TrazabilidadPacientesView } from "./TrazabilidadPacientesView";
 import { TrazabilidadResumenView } from "./TrazabilidadResumenView";
 import { Pencil, Plus, Search, Trash2, X } from "lucide-react";
@@ -218,7 +219,7 @@ export function DigiturnoAdminRoutes({
   token,
   sedes,
   salas,
-  isAdmin: _isAdmin,
+  isAdmin,
   canAccessModule,
 }: {
   token: string;
@@ -227,7 +228,6 @@ export function DigiturnoAdminRoutes({
   isAdmin: boolean;
   canAccessModule: (moduloKey: string) => boolean;
 }) {
-  void _isAdmin;
   return (
     <Routes>
       <Route path="/" element={<Navigate to="estadisticas" replace />} />
@@ -248,6 +248,16 @@ export function DigiturnoAdminRoutes({
         <Route path="resumen" element={<TrazabilidadResumenView />} />
         <Route path="pacientes" element={<TrazabilidadPacientesView />} />
       </Route>
+      <Route
+        path="monitoreo"
+        element={
+          canAccessModule("monitoreo") ? (
+            <MonitoreoView token={token} />
+          ) : (
+            <Navigate to="/admin/digiturno/estadisticas" replace />
+          )
+        }
+      />
       <Route
         path="produccion-facturacion"
         element={
@@ -282,7 +292,7 @@ export function DigiturnoAdminRoutes({
       <Route path="letras" element={<LetrasPanel token={token} />} />
       <Route
         path="ventanillas"
-        element={<VentanillasPanel token={token} sedes={sedes} salas={salas} />}
+        element={<VentanillasPanel token={token} sedes={sedes} salas={salas} isAdmin={isAdmin} />}
       />
       <Route
         path="ventanillas/asignacion"
@@ -1229,10 +1239,12 @@ function VentanillasPanel({
   token,
   sedes,
   salas,
+  isAdmin,
 }: {
   token: string;
   sedes: Sede[];
   salas: Sala[];
+  isAdmin: boolean;
 }) {
   const navigate = useNavigate();
   const [sedeId, setSedeId] = useState<number | "">("");
@@ -1251,6 +1263,7 @@ function VentanillasPanel({
   const [expandSalaPulse, setExpandSalaPulse] = useState<{ key: string } | null>(null);
   const [autoModalVentanilla, setAutoModalVentanilla] = useState<DigiturnoVentanilla | null>(null);
   const [savingLlamadoAuto, setSavingLlamadoAuto] = useState(false);
+  const [autoResetGlobalActivo, setAutoResetGlobalActivo] = useState(false);
 
   const salasFiltradas = useMemo(
     () => (sedeId === "" ? salas : salas.filter((s) => s.sede_id === sedeId)),
@@ -1474,11 +1487,15 @@ function VentanillasPanel({
         <AdminLoader mensaje="Cargando configuración de ventanillas..." />
       ) : (
         <ResumenGestionVentanillas
+          token={token}
+          canEditAutoReset={isAdmin}
+          onAutoResetActivoChange={setAutoResetGlobalActivo}
           sedes={sedes}
           salas={salas}
           ventanillas={items}
           sedeId={sedeId}
           salaId={salaId}
+          autoResetGlobalActivo={autoResetGlobalActivo}
           onGestionarPiso={onGestionarPiso}
           onEditVentanilla={openEditar}
           onDeleteVentanilla={setDeleteTarget}

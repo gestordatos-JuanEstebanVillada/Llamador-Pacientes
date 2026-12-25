@@ -165,6 +165,13 @@ const DIGITURNO_NAV: NavCategory[] = [
         ],
       },
       {
+        id: "monitoreo",
+        label: "Monitoreo",
+        to: "/admin/digiturno/monitoreo",
+        icon: <Monitor className="h-5 w-5 shrink-0" />,
+        adminOnly: true,
+      },
+      {
         id: "produccion-facturacion",
         label: "Producción Facturación",
         to: "/admin/digiturno/produccion-facturacion",

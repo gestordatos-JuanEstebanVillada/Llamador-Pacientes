@@ -7,6 +7,7 @@ from app.database import get_db
 from app.models.entities import Usuario
 from app.schemas.common import LoginRequest, MessageOut, TokenResponse, UsuarioOut
 from app.services.audit_service import registrar_auditoria
+from app.services import digiturno_facturacion_conexion_service as fac_conexion_svc
 from app.services.digiturno_service import liberar_todos_puestos_usuario
 from app.services.usuario_admin_service import (
     build_usuario_out,
@@ -74,8 +75,11 @@ def _build_token_response(db: Session, user: Usuario) -> TokenResponse:
 
 @router.post("/login", response_model=TokenResponse)
 async def login(request: Request, db: Session = Depends(get_db)):
+    from app.services.digiturno_operador_sesion_service import finalizar_sesion_operativa
+
     username, password = await _read_login_credentials(request)
     user = _authenticate_user(db, username, password)
+    finalizar_sesion_operativa(db, user.id, user=user, motivo="login")
     liberadas = liberar_todos_puestos_usuario(db, user.id)
     await registrar_auditoria(
         db, user, "AUTH", "LOGIN", f"Inicio de sesión exitoso (usuario {user.username})"
@@ -85,12 +89,21 @@ async def login(request: Request, db: Session = Depends(get_db)):
         from app.services.digiturno_ventanilla_notify import notify_tras_liberar_usuario
 
         await notify_tras_liberar_usuario(db, liberadas)
+    try:
+        from app.websocket.monitoreo_hub import notify_monitoreo_actualizado
+
+        await notify_monitoreo_actualizado()
+    except Exception:
+        pass
     return _build_token_response(db, user)
 
 
 @router.post("/login/json", response_model=TokenResponse, include_in_schema=False)
 async def login_json(body: LoginRequest, db: Session = Depends(get_db)):
+    from app.services.digiturno_operador_sesion_service import finalizar_sesion_operativa
+
     user = _authenticate_user(db, body.username, body.password)
+    finalizar_sesion_operativa(db, user.id, user=user, motivo="login")
     liberadas = liberar_todos_puestos_usuario(db, user.id)
     await registrar_auditoria(
         db, user, "AUTH", "LOGIN", f"Inicio de sesión exitoso (usuario {user.username})"
@@ -100,11 +113,22 @@ async def login_json(body: LoginRequest, db: Session = Depends(get_db)):
         from app.services.digiturno_ventanilla_notify import notify_tras_liberar_usuario
 
         await notify_tras_liberar_usuario(db, liberadas)
+    try:
+        from app.websocket.monitoreo_hub import notify_monitoreo_actualizado
+
+        await notify_monitoreo_actualizado()
+    except Exception:
+        pass
     return _build_token_response(db, user)
 
 
 @router.post("/logout", response_model=MessageOut)
 async def logout(user: Usuario = Depends(get_current_user), db: Session = Depends(get_db)):
+    from app.services.digiturno_operador_sesion_service import finalizar_sesion_operativa
+    from app.websocket.monitoreo_hub import notify_monitoreo_actualizado
+
+    fac_conexion_svc.cerrar_pausas_usuario(db, user, user.id)
+    finalizar_sesion_operativa(db, user.id, user=user, motivo="logout")
     liberadas = liberar_todos_puestos_usuario(db, user.id)
     await registrar_auditoria(
         db, user, "AUTH", "LOGOUT", f"Cierre de sesión (usuario {user.username})"
@@ -114,6 +138,10 @@ async def logout(user: Usuario = Depends(get_current_user), db: Session = Depend
         from app.services.digiturno_ventanilla_notify import notify_tras_liberar_usuario
 
         await notify_tras_liberar_usuario(db, liberadas)
+    try:
+        await notify_monitoreo_actualizado()
+    except Exception:
+        pass
     return MessageOut(message="Sesión cerrada")
 
 

@@ -19,6 +19,7 @@ import {
 
 import type { DigiturnoVentanilla, Sala, Sede } from "../../../types";
 import { formatLlamadoAutomaticoPill } from "../../../lib/formatLlamadoAutomaticoLabel";
+import { AutoResetMedianocheBar } from "./AutoResetMedianocheBar";
 
 function SwitchAutoCompact({
   checked,
@@ -113,6 +114,9 @@ function badgeConexionVentanilla(v: DigiturnoVentanilla) {
 }
 
 export function ResumenGestionVentanillas({
+  token,
+  canEditAutoReset,
+  onAutoResetActivoChange,
   sedes,
   salas,
   ventanillas,
@@ -126,7 +130,11 @@ export function ResumenGestionVentanillas({
   onEditarLlamadoAutomatico,
   onVerTodosLosPisos,
   expandSalaPulse,
+  autoResetGlobalActivo,
 }: {
+  token: string;
+  canEditAutoReset: boolean;
+  onAutoResetActivoChange?: (activo: boolean) => void;
   sedes: Sede[];
   salas: Sala[];
   ventanillas: DigiturnoVentanilla[];
@@ -141,6 +149,8 @@ export function ResumenGestionVentanillas({
   onVerTodosLosPisos: () => void;
   /** Al crear ventanilla, despliega la sala destino. */
   expandSalaPulse?: { key: string } | null;
+  /** Switch global «Desactivar AUTO a medianoche» (tooltip en badge Auto). */
+  autoResetGlobalActivo?: boolean;
 }) {
   const { salasExpandidas, toggleExpandirSala, expandirSala } = useSalasExpandidas(sedeId, salaId);
 
@@ -239,6 +249,12 @@ export function ResumenGestionVentanillas({
         <Kpi label="Libres" value={String(totales.libres)} sub="Sin facturador ahora" accent="amber" />
       </div>
 
+      <AutoResetMedianocheBar
+        token={token}
+        canEdit={canEditAutoReset}
+        onActivoChange={onAutoResetActivoChange}
+      />
+
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
         {porSede.map(({ sede, pisos, totalVentanillas }) => (
           <motion.article
@@ -327,6 +343,11 @@ export function ResumenGestionVentanillas({
                             {v.llamado_automatico ? (
                               <button
                                 type="button"
+                                title={
+                                  autoResetGlobalActivo
+                                    ? "Se desactivará automáticamente a las 00:00 (America/Bogota)"
+                                    : undefined
+                                }
                                 onClick={() => onEditarLlamadoAutomatico(v)}
                                 className="shrink-0 rounded-lg border border-violet-200 bg-violet-50 px-2 py-0.5 text-[11px] font-medium text-violet-900 hover:bg-violet-100"
                               >

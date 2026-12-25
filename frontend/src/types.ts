@@ -515,6 +515,15 @@ export interface DigiturnoVentanilla {
   tiempo_espera_segundos?: number;
 }
 
+export interface DigiturnoAutoResetConfig {
+  activo: boolean;
+  ultimo_reset_fecha: string | null;
+  ultimo_reset_ts: string | null;
+  ultimo_reset_cantidad: number;
+  proximo_reset_ts: string | null;
+  server_now: string;
+}
+
 export interface DigiturnoVentanillaDestino {
   id: number;
   numero: string;
@@ -580,6 +589,8 @@ export interface CitaCncitConsulta {
   citres?: string | null;
   fecha?: string;
   servicio?: string | null;
+  sede_codigo?: string | null;
+  sede_nombre?: string | null;
 }
 
 export interface PacienteDigiturnoConsulta {
@@ -589,6 +600,8 @@ export interface PacienteDigiturnoConsulta {
   paciente_nombre?: string | null;
   nombre_completo: string | null;
   sexo?: string | null;
+  fecha_nacimiento?: string | null;
+  edad?: number | null;
   eps?: string | null;
   citas: CitaCncitConsulta[];
   tiene_cita_hoy?: boolean;
@@ -1068,3 +1081,114 @@ export interface ConsultoriosEnVivoResponse {
 }
 
 export type AdminOcupacionWsMessage = { type: "CONSULTORIOS_PRESENCIA_ACTUALIZADA" } | { type: "ping" } | { type: "pong" };
+
+export interface MonitoreoResumenEstados {
+  en_atencion: number;
+  cola_sin_llamar: number;
+  pausa: number;
+  disponible: number;
+  desconectado: number;
+}
+
+export interface MonitoreoUsuarioCard {
+  usuario_id: number;
+  username: string;
+  nombre_completo: string;
+  rol: string;
+  rol_corto: string;
+  estado: string;
+  estado_codigo: string;
+  estado_desde: string | null;
+  pausa_motivo: string | null;
+  ficha_actual: string | null;
+  fichas_en_cola: number;
+  espera_mas_antigua_seg: number | null;
+  cola_compartida: boolean;
+  sede_nombre: string | null;
+  piso_sala_nombre: string | null;
+  ventanilla_nombre: string | null;
+  ventanilla_resumen: string | null;
+  ubicaciones_dia: unknown[];
+  llamadas_dia: number;
+  finalizadas_dia: number;
+  no_asistio_dia: number;
+  ultima_conexion: string | null;
+}
+
+export interface MonitoreoDiaResponse {
+  fecha: string;
+  es_hoy: boolean;
+  server_now: string;
+  resumen_estados: MonitoreoResumenEstados;
+  usuarios: MonitoreoUsuarioCard[];
+  sedes_disponibles: Array<{ sede_id: number; sede_nombre: string }>;
+  pausas_historicas_disponibles: boolean;
+}
+
+export interface MonitoreoUbicacionLinea {
+  sede_nombre?: string | null;
+  piso_sala_nombre?: string | null;
+  ventanilla_nombre?: string | null;
+  ubicacion_linea?: string | null;
+}
+
+export interface MonitoreoUsuarioDetalleResponse {
+  fecha: string;
+  es_hoy: boolean;
+  server_now: string;
+  usuario_id: number;
+  username: string;
+  nombre_completo: string;
+  rol: string;
+  estado: string;
+  estado_codigo: string;
+  estado_desde: string | null;
+  ubicaciones_dia: unknown[];
+  ubicacion_actual: string | null;
+  ubicacion_recorrido: string | null;
+  cambio_ubicacion: boolean;
+  kpis: Record<string, number | null>;
+  ficha_actual: (MonitoreoUbicacionLinea & {
+    turno_id?: number;
+    codigo_ficha: string;
+    estado: string;
+    es_actual?: boolean;
+  }) | null;
+  fichas_dia: Array<
+    MonitoreoUbicacionLinea & {
+      turno_id: number;
+      codigo_ficha: string;
+      paciente_cedula?: string | null;
+      estado: string;
+      fecha_recepcion: string | null;
+      fecha_llamado: string | null;
+      fecha_inicio_atencion: string | null;
+      fecha_fin_atencion: string | null;
+      es_actual?: boolean;
+    }
+  >;
+  cola_actual: Array<
+    MonitoreoUbicacionLinea & {
+      codigo_ficha: string;
+      paciente_cedula?: string | null;
+      espera_seg: number | null;
+      prioridad_nombre?: string | null;
+    }
+  >;
+  timeline: Array<
+    MonitoreoUbicacionLinea & {
+      instante: string;
+      titulo: string;
+      detalle: string | null;
+      duracion_seg?: number | null;
+    }
+  >;
+  episodios_sin_llamar: Array<
+    MonitoreoUbicacionLinea & {
+      detalle_legible: string;
+      inicio?: string;
+    }
+  >;
+  pausas_historicas_disponibles: boolean;
+  auth_historial_disponible: boolean;
+}

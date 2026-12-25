@@ -61,6 +61,20 @@ def _limpiar_ventanilla_conectada(ventanilla_id: int) -> None:
         _ventanilla_conectada_desde.pop(int(ventanilla_id), None)
 
 
+def conectada_desde_usuario(user_id: int, ventanilla_ids: list[int]) -> datetime | None:
+    """Último ancla de conexión en memoria (sobrevive F5 si la ventanilla sigue ocupada)."""
+    from app.utils.timezone import ensure_bogota_naive
+
+    with _ocupacion_lock:
+        candidatos = [
+            ensure_bogota_naive(_ventanilla_conectada_desde[vid])
+            for vid in ventanilla_ids
+            if vid in _ventanilla_conectada_desde
+        ]
+    candidatos = [c for c in candidatos if c]
+    return min(candidatos) if candidatos else None
+
+
 def serializar_ventanilla_admin(
     db: Session,
     vent: DigiturnoVentanilla,

@@ -40,6 +40,20 @@ async def notify_ventanilla_estado(db: Session, vent: DigiturnoVentanilla) -> No
     await sala_manager.send_digiturno_sala(vent.sala_id, payload)
 
 
+async def notify_ventanilla_config_por_ids(db: Session, ventanilla_ids: list[int]) -> None:
+    if not ventanilla_ids:
+        return
+    rows = (
+        db.query(DigiturnoVentanilla)
+        .filter(DigiturnoVentanilla.id.in_(ventanilla_ids))
+        .all()
+    )
+    for vent in rows:
+        sede_id = db.query(Sala.sede_id).filter(Sala.id == vent.sala_id).scalar()
+        payload = svc.ventanilla_config_ws_payload(vent, sede_id=int(sede_id) if sede_id else None)
+        await sala_manager.send_digiturno_sala(vent.sala_id, payload)
+
+
 async def notify_ventanillas_por_ids(db: Session, ventanilla_ids: list[int]) -> None:
     if not ventanilla_ids:
         return
@@ -60,11 +74,19 @@ async def notify_tras_liberar_usuario(db: Session, liberadas: list[tuple[int, in
 
 async def release_user_ventanillas_presence(user_id: int) -> None:
     from app.database import SessionLocal
+    from app.services.digiturno_operador_sesion_service import finalizar_sesion_operativa
+    from app.websocket.monitoreo_hub import notify_monitoreo_actualizado
 
     db = SessionLocal()
     try:
+        finalizar_sesion_operativa(db, user_id, motivo="presencia_expirada")
+        db.commit()
         liberadas = svc.liberar_todos_puestos_usuario(db, user_id)
         if liberadas:
             await notify_tras_liberar_usuario(db, liberadas)
+        try:
+            await notify_monitoreo_actualizado()
+        except Exception:
+            pass
     finally:
         db.close()

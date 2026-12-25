@@ -24,7 +24,6 @@ import {
   FACTURACION_TURNO_SESSION_PREFIX,
   loadFacturacionConfig,
   loadFacturacionDraft,
-  loadStoredAuthSession,
   saveFacturacionConfig,
   saveFacturacionDraft,
   type FacturacionStoredConfig,
@@ -639,25 +638,6 @@ export default function FacturacionPage() {
     })();
   }, [token, username]);
 
-  useEffect(() => {
-    const onPageHide = (event: PageTransitionEvent) => {
-      if (event.persisted) return;
-      const nav = performance.getEntriesByType("navigation")[0] as
-        | PerformanceNavigationTiming
-        | undefined;
-      if (nav?.type === "reload") return;
-
-      const session = loadStoredAuthSession();
-      if (!session?.token) return;
-      void fetch("/api/digiturno/facturacion/desconectar", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${session.token}` },
-        keepalive: true,
-      });
-    };
-    window.addEventListener("pagehide", onPageHide);
-    return () => window.removeEventListener("pagehide", onPageHide);
-  }, []);
 
   useEffect(() => {
     colaLenRef.current = cola.length;

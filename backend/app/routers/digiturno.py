@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.auth.deps import (
     get_current_user,
+    require_admin,
     require_admin_panel,
     require_autorizaciones,
     require_digiturno_catalog_write,
@@ -50,6 +51,8 @@ from app.schemas.digiturno import (
     VentanillaUpdate,
     VentanillaOut,
     VentanillaLlamadoAutomaticoUpdate,
+    VentanillaAutoResetConfigOut,
+    VentanillaAutoResetConfigUpdate,
     RecepcionPuestoBase,
     RecepcionPuestoUpdate,
     RecepcionPuestoOut,
@@ -76,6 +79,9 @@ from app.schemas.digiturno_produccion import ProduccionFacturacionOut
 from app.utils.timezone import today_bogota
 from app.services.digiturno_ventanilla_kind import display_puesto_nombre
 from app.websocket.manager import sala_manager
+from app.websocket.monitoreo_hub import notify_monitoreo_actualizado
+from app.schemas.digiturno_monitoreo import MonitoreoDiaOut, MonitoreoUsuarioDetalleOut
+from app.services import digiturno_monitoreo_service as monitoreo_svc
 
 router = APIRouter(prefix="/api/digiturno", tags=["digiturno"])
 logger = logging.getLogger(__name__)
@@ -139,6 +145,10 @@ async def _notify_cola(
         sala_id, sede_id=int(sede_id) if sede_id is not None else None, action=action, codigo_ficha=codigo_ficha
     )
     await sala_manager.send_digiturno_sala(sala_id, payload)
+    try:
+        await notify_monitoreo_actualizado()
+    except Exception:
+        logger.exception("notify_monitoreo_actualizado falló")
 
 
 async def _notify_llamado(turno, db: Session) -> None:
@@ -156,11 +166,18 @@ def _merge_ventanilla_llamado_automatico(db: Session, ventanilla_id: int, data: 
 
 
 async def _notify_ventanilla_config(db: Session, vent: DigiturnoVentanilla) -> None:
-    from app.models.entities import Sala
+    from app.services.digiturno_ventanilla_notify import notify_ventanilla_config_por_ids
 
-    sede_id = db.query(Sala.sede_id).filter(Sala.id == vent.sala_id).scalar()
-    payload = svc.ventanilla_config_ws_payload(vent, sede_id=int(sede_id) if sede_id else None)
-    await sala_manager.send_digiturno_sala(vent.sala_id, payload)
+    await notify_ventanilla_config_por_ids(db, [vent.id])
+
+
+async def _ensure_daily_auto_reset_y_notificar(db: Session) -> None:
+    from app.services import digiturno_auto_reset_service as auto_reset_svc
+    from app.services.digiturno_ventanilla_notify import notify_ventanilla_config_por_ids
+
+    ids = auto_reset_svc.ensure_daily_auto_reset(db)
+    if ids:
+        await notify_ventanilla_config_por_ids(db, ids)
 
 
 async def _notify_ventanilla_relevada(
@@ -504,6 +521,7 @@ async def get_ventanillas(
     from app.services.digiturno_ventanilla_notify import notify_tras_liberar_usuario
 
     _set_no_cache_headers(response)
+    await _ensure_daily_auto_reset_y_notificar(db)
     liberadas = svc.purge_stale_ventanilla_occupations(db)
     if liberadas:
         await notify_tras_liberar_usuario(db, liberadas)
@@ -588,9 +606,11 @@ async def delete_ventanilla(
 @router.get("/paciente/{cedula}", response_model=PacienteConsultaOut)
 def get_paciente_cedula(
     cedula: str,
+    response: Response,
     db: Session = Depends(get_db),
     _: Usuario = Depends(require_digiturno_read),
 ):
+    _set_no_cache_headers(response)
     data = consultar_paciente_por_cedula(db, cedula)
     return PacienteConsultaOut(**data)
 
@@ -704,13 +724,20 @@ async def post_facturacion_desconectar(
     db: Session = Depends(get_db),
     user: Usuario = Depends(require_facturacion),
 ):
-    """Libera ventanillas del usuario (cierre de sesión, pestaña o login en otro dispositivo)."""
+    """Cierre explícito: fin de sesión operativa + liberar ventanilla (logout / cambio de puesto)."""
+    from app.services.digiturno_operador_sesion_service import finalizar_sesion_operativa
     from app.services.digiturno_ventanilla_notify import notify_tras_liberar_usuario
 
     fac_conexion_svc.cerrar_pausas_usuario(db, user, user.id)
+    finalizar_sesion_operativa(db, user.id, user=user, motivo="desconexion_explicita")
+    db.commit()
     liberadas = svc.liberar_todos_puestos_usuario(db, user.id)
     if liberadas:
         await notify_tras_liberar_usuario(db, liberadas)
+    try:
+        await notify_monitoreo_actualizado()
+    except Exception:
+        logger.exception("notify_monitoreo_actualizado falló")
     return MessageOut(message="Ventanilla liberada")
 
 
@@ -747,17 +774,20 @@ def get_mi_produccion_autorizaciones(
 
 
 @router.get("/facturacion/estado-conexion", response_model=FacturacionEstadoConexionOut)
-def get_facturacion_estado_conexion(
+async def get_facturacion_estado_conexion(
+    response: Response,
     ventanilla_id: int = Query(..., ge=1),
     db: Session = Depends(get_db),
     user: Usuario = Depends(require_facturacion),
 ):
+    _set_no_cache_headers(response)
+    await _ensure_daily_auto_reset_y_notificar(db)
     data = fac_conexion_svc.consultar_estado_conexion(db, user, ventanilla_id)
     return _merge_ventanilla_llamado_automatico(db, ventanilla_id, data)
 
 
 @router.post("/facturacion/estado-conexion", response_model=FacturacionEstadoConexionOut)
-def post_facturacion_estado_conexion(
+async def post_facturacion_estado_conexion(
     body: FacturacionEstadoConexionBody,
     db: Session = Depends(get_db),
     user: Usuario = Depends(require_facturacion),
@@ -775,7 +805,42 @@ def post_facturacion_estado_conexion(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     db.commit()
+    try:
+        await notify_monitoreo_actualizado()
+    except Exception:
+        logger.exception("notify_monitoreo_actualizado falló")
     return _merge_ventanilla_llamado_automatico(db, body.ventanilla_id, data)
+
+
+@router.get(
+    "/admin/ventanillas/auto-reset-config",
+    response_model=VentanillaAutoResetConfigOut,
+)
+async def get_ventanillas_auto_reset_config(
+    response: Response,
+    _: Usuario = Depends(require_digiturno_read),
+):
+    from app.services import digiturno_auto_reset_service as auto_reset_svc
+
+    _set_no_cache_headers(response)
+    return VentanillaAutoResetConfigOut(**auto_reset_svc.config_for_api())
+
+
+@router.put(
+    "/admin/ventanillas/auto-reset-config",
+    response_model=VentanillaAutoResetConfigOut,
+)
+async def put_ventanillas_auto_reset_config(
+    body: VentanillaAutoResetConfigUpdate,
+    response: Response,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_admin),
+):
+    from app.services import digiturno_auto_reset_service as auto_reset_svc
+
+    _set_no_cache_headers(response)
+    data = auto_reset_svc.set_auto_reset_medianoche_activo(db, user, body.activo)
+    return VentanillaAutoResetConfigOut(**data)
 
 
 @router.patch(
@@ -821,6 +886,26 @@ async def post_ocupar_ventanilla(
         await _notify_ventanilla_relevada(
             db, row, user=user, usuario_saliente_id=usuario_saliente_id
         )
+    try:
+        from app.models.entities import Sala
+        from app.services.digiturno_operador_sesion_service import (
+            debe_preservar_inicio_presencia,
+            iniciar_sesion_operativa,
+        )
+
+        sede_id = db.query(Sala.sede_id).filter(Sala.id == row.sala_id).scalar()
+        iniciar_sesion_operativa(
+            db,
+            user,
+            ventanilla_id=row.id,
+            sede_id=int(sede_id) if sede_id is not None else None,
+            sala_id=row.sala_id,
+            nueva_presencia=not debe_preservar_inicio_presencia(user.id),
+        )
+        db.commit()
+        await notify_monitoreo_actualizado()
+    except Exception:
+        logger.exception("notify_monitoreo_actualizado falló")
     return VentanillaOut(**svc.serializar_ventanilla_admin(db, row, username_hint=user.username))
 
 
@@ -886,6 +971,10 @@ async def post_liberar_ventanilla(
     except ValueError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     await notify_ventanilla_estado(db, row)
+    try:
+        await notify_monitoreo_actualizado()
+    except Exception:
+        logger.exception("notify_monitoreo_actualizado falló")
     return VentanillaOut(**svc.serializar_ventanilla_admin(db, row))
 
 
@@ -1656,3 +1745,38 @@ def get_produccion_facturacion(
     if fin < ini:
         raise HTTPException(status_code=400, detail="fecha_fin debe ser >= fecha_inicio")
     return produccion_facturacion(db, ini, fin, sede_id, sala_id, facturador_id)
+
+
+def _monitoreo_no_store(response: Response) -> None:
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+
+
+@router.get("/analitica/monitoreo/dia", response_model=MonitoreoDiaOut)
+def get_monitoreo_dia(
+    response: Response,
+    fecha: date | None = Query(None),
+    db: Session = Depends(get_db),
+    _: Usuario = Depends(require_admin),
+):
+    _monitoreo_no_store(response)
+    today = today_bogota()
+    return monitoreo_svc.monitoreo_dia(db, today)
+
+
+@router.get(
+    "/analitica/monitoreo/usuario/{usuario_id}",
+    response_model=MonitoreoUsuarioDetalleOut,
+)
+def get_monitoreo_usuario(
+    usuario_id: int,
+    response: Response,
+    fecha: date | None = Query(None),
+    db: Session = Depends(get_db),
+    _: Usuario = Depends(require_admin),
+):
+    _monitoreo_no_store(response)
+    today = today_bogota()
+    det = monitoreo_svc.monitoreo_usuario_detalle(db, usuario_id, today)
+    if not det:
+        raise HTTPException(status_code=404, detail="Usuario no encontrado")
+    return det

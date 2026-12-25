@@ -57,6 +57,13 @@ export const ADMIN_MODULE_CATALOG: AdminModuleDef[] = [
     ruta: "/admin/digiturno/trazabilidad/pacientes",
   },
   {
+    modulo_key: "monitoreo",
+    nombre: "Monitoreo",
+    sistema: "DIGITURNO",
+    categoria: "Tiempos y analítica",
+    ruta: "/admin/digiturno/monitoreo",
+  },
+  {
     modulo_key: "produccion-facturacion",
     nombre: "Producción Facturación",
     sistema: "DIGITURNO",
@@ -157,6 +164,7 @@ const ROUTE_RULES: { prefix: string; keys: string[] }[] = [
   { prefix: "/admin/digiturno/auditoria", keys: ["digiturno-auditoria"] },
   { prefix: "/admin/digiturno/sedes", keys: ["digiturno-sedes"] },
   { prefix: "/admin/digiturno/salas", keys: ["digiturno-salas"] },
+  { prefix: "/admin/digiturno/monitoreo", keys: ["monitoreo"] },
   { prefix: "/admin/digiturno/produccion-facturacion", keys: ["produccion-facturacion"] },
   { prefix: "/admin/digiturno/produccion-autorizaciones", keys: ["produccion-autorizaciones"] },
   { prefix: "/admin/digiturno/promedio-especialidad", keys: ["promedio-especialidad"] },
