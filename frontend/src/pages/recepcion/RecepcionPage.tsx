@@ -23,6 +23,7 @@ import {
   type RecepcionStoredConfig,
 } from "../../constants/storage";
 import { useAuth } from "../../context/AuthContext";
+import { useDocumentTitle } from "../../hooks/useDocumentTitle";
 import { useSedeSalaCatalog } from "../../hooks/useSedeSalaCatalog";
 import { useRecepcionConfigWs } from "../../hooks/useRecepcionConfigWs";
 import { api } from "../../lib/api";
@@ -230,6 +231,7 @@ const inputClass =
   "w-full rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm shadow-sm focus:border-rose-300 focus:outline-none focus:ring-2 focus:ring-rose-100";
 
 export default function RecepcionPage() {
+  useDocumentTitle("Recepción · Digiturno");
   const { token, username, rol, logout, isAuthenticated } = useAuth();
   const userKey = username ?? "";
 

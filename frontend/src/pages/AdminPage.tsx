@@ -23,6 +23,7 @@ import { Modal } from "../components/admin/Modal";
 import { SectionVisibilitySwitch } from "../components/admin/SectionVisibilitySwitch";
 import { ToggleSwitch } from "../components/admin/ToggleSwitch";
 import { useAuth } from "../context/AuthContext";
+import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import {
   ADMIN_MODULE_CATALOG,
   hasAdminModule,
@@ -41,6 +42,7 @@ import type {
 } from "../types";
 
 export default function AdminPage() {
+  useDocumentTitle("Admin · Digiturno");
   const { token, rol, modulosPermitidos, syncModulosPermitidos, logout, isAuthenticated } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();

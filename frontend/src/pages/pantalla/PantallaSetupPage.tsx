@@ -12,6 +12,7 @@ import {
   savePantallaConfig,
 } from "../../constants/storage";
 import { useAuth } from "../../context/AuthContext";
+import { useDocumentTitle } from "../../hooks/useDocumentTitle";
 import { api } from "../../lib/api";
 import type { Sala, Sede } from "../../types";
 
@@ -24,6 +25,7 @@ const MODO_OPCIONES: { value: PantallaModoVisualizacion; label: string }[] = [
 const MODO_MENU_ESTIMATED_HEIGHT = 165;
 
 export default function PantallaSetupPage() {
+  useDocumentTitle("Pantalla · Digiturno");
   const { token, rol, username, logout, isAuthenticated } = useAuth();
   const navigate = useNavigate();
   const [sedes, setSedes] = useState<Sede[]>([]);

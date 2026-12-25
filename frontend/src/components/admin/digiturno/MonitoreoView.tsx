@@ -6,6 +6,7 @@ import toast from "react-hot-toast";
 import { api } from "../../../lib/api";
 import { formatFechaCorta, getFechaHoyColombia } from "../../../lib/dateBogota";
 import { formatDurationMinutesSeconds } from "../../../lib/formatDuration";
+import { useDocumentTitle } from "../../../hooks/useDocumentTitle";
 import { useMonitoreoWs } from "../../../hooks/useMonitoreoWs";
 import { useServerClock } from "../../../hooks/useServerClock";
 import type {
@@ -550,6 +551,7 @@ function MonitoreoCard({
 }
 
 export function MonitoreoView({ token }: { token: string }) {
+  useDocumentTitle("Monitoreo · Digiturno");
   const hoy = getFechaHoyColombia();
   const fechaLabel = `Hoy · ${formatFechaCorta(hoy)}`;
   const [rol, setRol] = useState<RolF>("todos");

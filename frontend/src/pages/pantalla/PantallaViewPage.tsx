@@ -14,6 +14,7 @@ import {
   type PantallaStoredConfig,
 } from "../../constants/storage";
 import { useAuth } from "../../context/AuthContext";
+import { useDocumentTitle } from "../../hooks/useDocumentTitle";
 import { api } from "../../lib/api";
 import {
   useCallExpiry,
@@ -1133,6 +1134,7 @@ function ModoToolbar({
 }
 
 export default function PantallaViewPage() {
+  useDocumentTitle("Pantalla · Digiturno");
   const { token, rol, username, isAuthenticated } = useAuth();
   const [usuarioId, setUsuarioId] = useState<number | null>(null);
   const cfg = loadPantallaConfig();

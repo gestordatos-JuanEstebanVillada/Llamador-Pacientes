@@ -1,7 +1,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, Navigate } from "react-router-dom";
-import { BarChart3, Coffee, Loader2, PauseCircle, UserSearch, X } from "lucide-react";
+import { BarChart3, Bell, Coffee, Loader2, PauseCircle, UserSearch, X } from "lucide-react";
 import toast from "react-hot-toast";
 
 import {
@@ -31,6 +31,7 @@ import {
 } from "../../constants/storage";
 import { useAuth } from "../../context/AuthContext";
 import { useDigiturnoColaWs, type DigiturnoColaWsEvent } from "../../hooks/useDigiturnoColaWs";
+import { useTabQueueNotifications } from "../../hooks/useTabQueueNotifications";
 import { useSedeSalaCatalog } from "../../hooks/useSedeSalaCatalog";
 import { ApiHttpError, api } from "../../lib/api";
 import { parseDigiturnoTimestamp } from "../../lib/dateBogota";
@@ -473,6 +474,18 @@ export default function FacturacionPage() {
 
   const tieneTurnoActivo = turnoActual !== null;
   const bloquearNuevasFichas = modoDesconectado && !turnoActual;
+
+  const moduloTituloCola = esRolAutorizaciones(rol) ? "Autorizaciones" : "Facturación";
+  const colaNotifItems = useMemo(
+    () => cola.map((t) => ({ id: t.id, codigo_ficha: t.codigo_ficha })),
+    [cola],
+  );
+  const { desktopPermission, requestDesktopPermission } = useTabQueueNotifications({
+    enabled: isConfigured,
+    moduleLabel: moduloTituloCola,
+    colaCount: isConfigured ? cola.length : 0,
+    colaItems: isConfigured ? colaNotifItems : [],
+  });
 
   const limpiarGuiaFacturacionUi = useCallback(() => {
     guiaTourActivaRef.current = false;
@@ -1759,6 +1772,16 @@ export default function FacturacionPage() {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-sm">
+            {isConfigured && cfg && desktopPermission === "default" && (
+              <button
+                type="button"
+                onClick={() => void requestDesktopPermission()}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50"
+                title="Activar notificaciones de escritorio"
+              >
+                <Bell className="h-4 w-4" />
+              </button>
+            )}
             <InteractiveGuideSwitch
               steps={facturacionGuideSteps}
               menuItems={FACTURACION_GUIDE_MENU}
