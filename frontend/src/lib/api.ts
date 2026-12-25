@@ -728,6 +728,29 @@ export const api = {
         headers: authHeaders(token),
       }),
 
+    reattachFacturacion: (
+      token: string,
+      body: { ventanillaId: number; sedeId: number; salaId: number; tabId?: string },
+    ) =>
+      apiFetch(`/api/digiturno/facturacion/reattach`, {
+        method: "POST",
+        headers: { ...authHeaders(token), "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ventanilla_id: body.ventanillaId,
+          sede_id: body.sedeId,
+          sala_id: body.salaId,
+          tab_id: body.tabId,
+        }),
+      }),
+
+    notifyFacturacionPagehide: (token: string, tabId: string) =>
+      apiFetch(`/api/digiturno/facturacion/pagehide`, {
+        method: "POST",
+        headers: { ...authHeaders(token), "Content-Type": "application/json" },
+        body: JSON.stringify({ tab_id: tabId }),
+        keepalive: true,
+      }),
+
     getCola: (token: string, sedeId: number, salaId: number, ventanillaId?: number) => {
       const qs = new URLSearchParams({ sede_id: String(sedeId) });
       if (ventanillaId != null) qs.set("ventanilla_id", String(ventanillaId));

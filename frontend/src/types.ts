@@ -506,6 +506,7 @@ export interface DigiturnoVentanilla {
   activo: boolean;
   usuario_actual_username?: string | null;
   ocupada?: boolean;
+  operador_sin_conexion?: boolean;
   usuario_id?: number | null;
   usuario_nombre?: string | null;
   username?: string | null;

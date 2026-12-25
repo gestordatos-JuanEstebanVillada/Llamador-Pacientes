@@ -25,21 +25,22 @@ export function useMonitoreoWs(
     let ws: WebSocket | null = null;
     let disposed = false;
     let reconnectTimer: number | null = null;
-    let retryDelay = 1_500;
+    let retryDelay = 1_000;
 
     const connect = () => {
       if (disposed) return;
       setStatus("reconnecting");
       ws = new WebSocket(monitoreoWsUrl(token));
       ws.onopen = () => {
-        retryDelay = 1_500;
+        retryDelay = 1_000;
         setStatus("live");
+        onRefreshRef.current();
       };
       ws.onclose = () => {
         if (disposed) return;
         setStatus("reconnecting");
         const delay = retryDelay;
-        retryDelay = Math.min(retryDelay * 2, 15_000);
+        retryDelay = Math.min(retryDelay * 2, 10_000);
         reconnectTimer = window.setTimeout(connect, delay);
       };
       ws.onerror = () => ws?.close();
@@ -55,9 +56,34 @@ export function useMonitoreoWs(
       };
     };
 
+    const kick = () => {
+      if (disposed) return;
+      if (ws?.readyState === WebSocket.OPEN) {
+        onRefreshRef.current();
+        return;
+      }
+      if (reconnectTimer != null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      retryDelay = 1_000;
+      ws?.close();
+      connect();
+    };
+
     connect();
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") kick();
+    };
+    const onOnline = () => kick();
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("online", onOnline);
+
     return () => {
       disposed = true;
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("online", onOnline);
       if (reconnectTimer != null) window.clearTimeout(reconnectTimer);
       ws?.close();
     };

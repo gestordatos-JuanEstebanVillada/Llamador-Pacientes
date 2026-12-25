@@ -309,6 +309,23 @@ def _clasificar_live(
     if not es_hoy or not vent:
         return ("desconectado", "Desconectado", None, None, None, 0, None, False)
 
+    from app.services.digiturno_operador_sesion_service import presencia_debe_reiniciarse
+    from app.websocket.digiturno_ventanilla_presence import digiturno_ventanilla_presence
+
+    if not digiturno_ventanilla_presence.has_live_connection(user.id) and presencia_debe_reiniciarse(
+        user.id
+    ):
+        return (
+            "desconectado",
+            "Desconectado",
+            get_ultima_desconexion(user.id),
+            None,
+            None,
+            0,
+            None,
+            False,
+        )
+
     sd = sesion_desde or sesion_desde_para_monitoreo(
         user.id, ventanilla_ids=[vent.id] if vent else None
     )

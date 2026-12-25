@@ -81,12 +81,21 @@ def serializar_ventanilla_admin(
     *,
     username_hint: str | None = None,
 ) -> dict:
+    from app.services.digiturno_operador_sesion_service import presencia_debe_reiniciarse
+    from app.websocket.digiturno_ventanilla_presence import digiturno_ventanilla_presence
+
     uid = vent.usuario_actual_id
     username = (username_hint or "").strip() or None
     if uid and not username:
         usuario = db.get(Usuario, uid)
         username = usuario.username.strip() if usuario and usuario.username else None
     ocupada = uid is not None
+    operador_sin_conexion = False
+    if ocupada and uid:
+        operador_sin_conexion = (
+            not digiturno_ventanilla_presence.has_live_connection(int(uid))
+            and presencia_debe_reiniciarse(int(uid))
+        )
     en_pausa = ventanilla_esta_pausada(vent.id) if ocupada else False
     with _ocupacion_lock:
         hora_dt = _ventanilla_conectada_desde.get(vent.id)
@@ -101,6 +110,7 @@ def serializar_ventanilla_admin(
         "fecha_creacion": vent.fecha_creacion,
         "usuario_actual_username": username,
         "ocupada": ocupada,
+        "operador_sin_conexion": operador_sin_conexion,
         "usuario_id": uid,
         "usuario_nombre": display_nombre,
         "username": username,
@@ -1573,6 +1583,30 @@ def ocupar_ventanilla(
     )
 
 
+def reattach_operador_ventanilla(
+    db: Session,
+    user_id: int,
+    ventanilla_id: int,
+) -> DigiturnoVentanilla:
+    """Re-vincula operador a su ventanilla sin condición de carrera (idempotente)."""
+    from app.services.digiturno_ventanilla_retencion import limpiar_retencion_usuario
+
+    vent = db.query(DigiturnoVentanilla).filter(DigiturnoVentanilla.id == ventanilla_id).first()
+    if not vent or vent.activo != 1:
+        raise LookupError("Ventanilla no encontrada")
+    prev = vent.usuario_actual_id
+    if prev is not None and int(prev) != int(user_id):
+        raise ValueError("ventanilla_ocupada_por_otro")
+    if prev is None:
+        vent, _, _ = ocupar_ventanilla(db, ventanilla_id, user_id)
+    else:
+        _marcar_ventanilla_conectada(vent.id)
+        db.commit()
+        db.refresh(vent)
+    limpiar_retencion_usuario(user_id)
+    return vent
+
+
 def liberar_todos_puestos_usuario(db: Session, user_id: int) -> list[tuple[int, int]]:
     """Libera ventanillas y puestos de recepción ocupados por el usuario (misma tabla)."""
     cerrar_pausas_usuario(db, None, user_id)
@@ -1593,7 +1627,8 @@ def liberar_todos_puestos_usuario(db: Session, user_id: int) -> list[tuple[int, 
 
 
 def purge_stale_ventanilla_occupations(db: Session) -> list[tuple[int, int]]:
-    """Libera puestos cuyo ocupante no tiene presencia WS viva ni heartbeat reciente."""
+    """Libera puestos solo si venció la retención por red (no durante microcortes)."""
+    from app.services.digiturno_ventanilla_retencion import retencion_activa
     from app.websocket.digiturno_ventanilla_presence import digiturno_ventanilla_presence
 
     rows = (
@@ -1608,9 +1643,7 @@ def purge_stale_ventanilla_occupations(db: Session) -> list[tuple[int, int]]:
             continue
         if digiturno_ventanilla_presence.has_live_connection(uid):
             continue
-        with _ocupacion_lock:
-            hora_dt = _ventanilla_conectada_desde.get(vent.id)
-        if hora_dt and (now_bogota() - hora_dt).total_seconds() < 20:
+        if retencion_activa(vent.id):
             continue
         if not digiturno_ventanilla_presence.is_user_stale(uid):
             continue
@@ -1631,9 +1664,14 @@ def liberar_ventanilla(db: Session, ventanilla_id: int, user_id: int) -> Digitur
         user = db.query(Usuario).filter(Usuario.id == user_id).first()
         if not user or user.rol not in ("ADMIN", "GESTOR"):
             raise ValueError("No puede liberar una ventanilla de otro usuario")
+    from app.services.digiturno_ventanilla_retencion import limpiar_retencion_usuario
+
     user_row = db.query(Usuario).filter(Usuario.id == user_id).first()
+    ocupante = vent.usuario_actual_id
     cerrar_pausa_abierta(db, user_row, ventanilla_id=ventanilla_id, motivo_cierre="liberacion_ventanilla")
     vent.usuario_actual_id = None
+    if ocupante is not None:
+        limpiar_retencion_usuario(int(ocupante))
     db.commit()
     db.refresh(vent)
     _limpiar_ventanilla_conectada(vent.id)

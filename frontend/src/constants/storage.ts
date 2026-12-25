@@ -246,6 +246,23 @@ export function saveFacturacionDraft(config: Partial<FacturacionStoredConfig>): 
   sessionStorage.setItem(`${FACTURACION_CONFIG_KEY}_draft`, JSON.stringify(config));
 }
 
+export const FACTURACION_TAB_ID_KEY = "llamador_facturacion_tab_id";
+
+export function getOrCreateFacturacionTabId(): string {
+  try {
+    const existing = sessionStorage.getItem(FACTURACION_TAB_ID_KEY);
+    if (existing && existing.length >= 8) return existing;
+    const id =
+      typeof crypto !== "undefined" && "randomUUID" in crypto
+        ? crypto.randomUUID()
+        : `tab-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+    sessionStorage.setItem(FACTURACION_TAB_ID_KEY, id);
+    return id;
+  } catch {
+    return `tab-${Date.now()}`;
+  }
+}
+
 export function loadFacturacionDraft(): Partial<FacturacionStoredConfig> | null {
   try {
     const raw = sessionStorage.getItem(`${FACTURACION_CONFIG_KEY}_draft`);

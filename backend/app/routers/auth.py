@@ -127,8 +127,11 @@ async def logout(user: Usuario = Depends(get_current_user), db: Session = Depend
     from app.services.digiturno_operador_sesion_service import finalizar_sesion_operativa
     from app.websocket.monitoreo_hub import notify_monitoreo_actualizado
 
+    from app.services.digiturno_ventanilla_retencion import limpiar_retencion_usuario
+
     fac_conexion_svc.cerrar_pausas_usuario(db, user, user.id)
     finalizar_sesion_operativa(db, user.id, user=user, motivo="logout")
+    limpiar_retencion_usuario(user.id)
     liberadas = liberar_todos_puestos_usuario(db, user.id)
     await registrar_auditoria(
         db, user, "AUTH", "LOGOUT", f"Cierre de sesión (usuario {user.username})"

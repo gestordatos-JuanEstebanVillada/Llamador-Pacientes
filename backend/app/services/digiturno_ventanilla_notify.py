@@ -72,16 +72,53 @@ async def notify_tras_liberar_usuario(db: Session, liberadas: list[tuple[int, in
     await notify_ventanillas_por_ids(db, ids)
 
 
-async def release_user_ventanillas_presence(user_id: int) -> None:
+async def disconnect_user_network_presence(user_id: int) -> None:
+    """Caída de red: desconectado en Monitoreo pero ventanilla retenida para el mismo operador."""
     from app.database import SessionLocal
+    from app.models.entities import DigiturnoVentanilla
     from app.services.digiturno_operador_sesion_service import finalizar_sesion_operativa
+    from app.services.digiturno_ventanilla_retencion import marcar_retencion_red
     from app.websocket.monitoreo_hub import notify_monitoreo_actualizado
 
+    uid = int(user_id)
     db = SessionLocal()
     try:
-        finalizar_sesion_operativa(db, user_id, motivo="presencia_expirada")
+        from app.services.digiturno_facturacion_conexion_service import cerrar_pausas_usuario
+
+        cerrar_pausas_usuario(db, None, uid)
+        finalizar_sesion_operativa(db, uid, motivo="presencia_red")
+        vents = (
+            db.query(DigiturnoVentanilla)
+            .filter(DigiturnoVentanilla.usuario_actual_id == uid, DigiturnoVentanilla.activo == 1)
+            .all()
+        )
+        for vent in vents:
+            marcar_retencion_red(uid, vent.id)
         db.commit()
-        liberadas = svc.liberar_todos_puestos_usuario(db, user_id)
+        if vents:
+            await notify_ventanillas_por_ids(db, [v.id for v in vents])
+        try:
+            await notify_monitoreo_actualizado()
+        except Exception:
+            pass
+    finally:
+        db.close()
+
+
+async def release_user_ventanillas_full(user_id: int) -> None:
+    """Cierre de pestaña / liberación manual / fin de retención: libera ventanilla."""
+    from app.database import SessionLocal
+    from app.services.digiturno_operador_sesion_service import finalizar_sesion_operativa
+    from app.services.digiturno_ventanilla_retencion import limpiar_retencion_usuario
+    from app.websocket.monitoreo_hub import notify_monitoreo_actualizado
+
+    uid = int(user_id)
+    db = SessionLocal()
+    try:
+        finalizar_sesion_operativa(db, uid, motivo="presencia_cierre_pestaña")
+        db.commit()
+        limpiar_retencion_usuario(uid)
+        liberadas = svc.liberar_todos_puestos_usuario(db, uid)
         if liberadas:
             await notify_tras_liberar_usuario(db, liberadas)
         try:

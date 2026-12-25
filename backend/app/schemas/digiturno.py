@@ -76,6 +76,7 @@ class VentanillaOut(VentanillaBase):
     usuario_actual_username: str | None = None
     fecha_creacion: datetime | None = None
     ocupada: bool = False
+    operador_sin_conexion: bool = False
     usuario_id: int | None = None
     usuario_nombre: str | None = None
     username: str | None = None
@@ -153,6 +154,17 @@ class DestinosReasignacionOut(BaseModel):
 
 class TurnoLlamarBody(BaseModel):
     ventanilla_id: int
+
+
+class FacturacionReattachBody(BaseModel):
+    ventanilla_id: int = Field(..., ge=1)
+    sede_id: int = Field(..., ge=1)
+    sala_id: int = Field(..., ge=1)
+    tab_id: str | None = Field(None, max_length=64)
+
+
+class FacturacionPagehideBody(BaseModel):
+    tab_id: str = Field(..., min_length=8, max_length=64)
 
 
 class FacturacionEstadoConexionBody(BaseModel):

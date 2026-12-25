@@ -33,38 +33,32 @@ logger = logging.getLogger(__name__)
 _WS_GONE = (WebSocketDisconnect, ClientDisconnected, ConnectionError, RuntimeError)
 
 
-async def _notify_monitoreo_presencia_operador(user_id: int) -> None:
+async def _notify_monitoreo_presencia_operador(user_id: int, *, tab_id: str | None = None) -> None:
     from app.models.entities import DigiturnoVentanilla
-    from app.services.digiturno_operador_sesion_service import (
-        iniciar_sesion_operativa,
-        presencia_debe_reiniciarse,
-    )
-    from app.websocket.monitoreo_hub import notify_monitoreo_actualizado
+    from app.services.digiturno_facturacion_presencia_service import reattach_facturacion_operador
 
     db: Session = SessionLocal()
     try:
-        if presencia_debe_reiniciarse(user_id):
-            user = db.get(Usuario, user_id)
-            vent = (
-                db.query(DigiturnoVentanilla)
-                .filter(
-                    DigiturnoVentanilla.usuario_actual_id == user_id,
-                    DigiturnoVentanilla.activo == 1,
-                )
-                .first()
+        user = db.get(Usuario, user_id)
+        vent = (
+            db.query(DigiturnoVentanilla)
+            .filter(
+                DigiturnoVentanilla.usuario_actual_id == user_id,
+                DigiturnoVentanilla.activo == 1,
             )
-            if user and vent:
-                sede_id = db.query(Sala.sede_id).filter(Sala.id == vent.sala_id).scalar()
-                iniciar_sesion_operativa(
+            .first()
+        )
+        if user and vent:
+            sede_id = db.query(Sala.sede_id).filter(Sala.id == vent.sala_id).scalar()
+            if sede_id is not None:
+                await reattach_facturacion_operador(
                     db,
                     user,
                     ventanilla_id=vent.id,
-                    sede_id=int(sede_id) if sede_id is not None else None,
+                    sede_id=int(sede_id),
                     sala_id=vent.sala_id,
-                    nueva_presencia=True,
+                    tab_id=tab_id,
                 )
-                db.commit()
-        await notify_monitoreo_actualizado()
     except Exception:
         logger.debug("monitoreo presencia ws user_id=%s", user_id, exc_info=True)
     finally:
@@ -339,6 +333,11 @@ async def digiturno_sala_websocket(
                     and parsed.get("type") == "ventanilla_presence_ping"
                     and operativo_user_id is not None
                 ):
+                    tab_ping = parsed.get("tab_id")
+                    if isinstance(tab_ping, str) and tab_ping.strip():
+                        digiturno_ventanilla_presence.remember_tab(
+                            operativo_user_id, tab_ping.strip()
+                        )
                     digiturno_ventanilla_presence.touch(operativo_user_id)
     except WebSocketDisconnect:
         pass

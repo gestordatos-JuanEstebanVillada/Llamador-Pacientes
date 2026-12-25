@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 
 const FALLBACK_POLL_MS = 20_000;
 const PRESENCE_PING_MS = 10_000;
-const BACKOFF_INITIAL_MS = 1_500;
-const BACKOFF_MAX_MS = 15_000;
+const BACKOFF_INITIAL_MS = 1_000;
+const BACKOFF_MAX_MS = 10_000;
 
 export type DigiturnoColaWsStatus = "idle" | "connecting" | "open" | "reconnecting";
 
@@ -38,10 +38,18 @@ export function useDigiturnoColaWs(
   token: string | null,
   onColaActualizada: (event: DigiturnoColaWsEvent) => void,
   enabled = true,
+  options?: {
+    onOpen?: () => void;
+    presencePayload?: () => Record<string, unknown> | null;
+  },
 ): { status: DigiturnoColaWsStatus } {
   const [status, setStatus] = useState<DigiturnoColaWsStatus>("idle");
   const onColaRef = useRef(onColaActualizada);
   onColaRef.current = onColaActualizada;
+  const onOpenRef = useRef(options?.onOpen);
+  onOpenRef.current = options?.onOpen;
+  const presencePayloadRef = useRef(options?.presencePayload);
+  presencePayloadRef.current = options?.presencePayload;
 
   useEffect(() => {
     let isMounted = true;
@@ -70,6 +78,17 @@ export function useDigiturnoColaWs(
         window.clearInterval(presenceTimer);
         presenceTimer = null;
       }
+    };
+
+    const sendPresencePing = () => {
+      if (ws?.readyState !== WebSocket.OPEN) return;
+      const extra = presencePayloadRef.current?.() ?? {};
+      ws.send(
+        JSON.stringify({
+          type: "ventanilla_presence_ping",
+          ...extra,
+        }),
+      );
     };
 
     const scheduleReconnect = (connect: () => void) => {
@@ -101,11 +120,9 @@ export function useDigiturnoColaWs(
         retryDelay = BACKOFF_INITIAL_MS;
         setStatus("open");
         clearPresencePing();
-        presenceTimer = window.setInterval(() => {
-          if (ws?.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: "ventanilla_presence_ping" }));
-          }
-        }, PRESENCE_PING_MS);
+        sendPresencePing();
+        onOpenRef.current?.();
+        presenceTimer = window.setInterval(sendPresencePing, PRESENCE_PING_MS);
       };
 
       ws.onmessage = (ev) => {
@@ -172,23 +189,30 @@ export function useDigiturnoColaWs(
       onColaRef.current({ type: "digiturno_cola_actualizada", sala_id: salaId });
     }, FALLBACK_POLL_MS);
 
-    const onVisibility = () => {
-      if (!isMounted || document.visibilityState !== "visible") return;
+    const kickResync = () => {
+      if (!isMounted) return;
       onColaRef.current({ type: "digiturno_cola_actualizada", sala_id: salaId });
       if (ws?.readyState !== WebSocket.OPEN) {
         clearReconnect();
         retryDelay = BACKOFF_INITIAL_MS;
         connect();
+      } else {
+        sendPresencePing();
+        onOpenRef.current?.();
       }
     };
 
-    const onFocus = () => {
-      if (!isMounted) return;
-      onColaRef.current({ type: "digiturno_cola_actualizada", sala_id: salaId });
+    const onVisibility = () => {
+      if (!isMounted || document.visibilityState !== "visible") return;
+      kickResync();
     };
+
+    const onFocus = () => kickResync();
+    const onOnline = () => kickResync();
 
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("focus", onFocus);
+    window.addEventListener("online", onOnline);
 
     return () => {
       isMounted = false;
@@ -197,6 +221,7 @@ export function useDigiturnoColaWs(
       clearPresencePing();
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener("online", onOnline);
       if (ws) {
         ws.onopen = null;
         ws.onmessage = null;

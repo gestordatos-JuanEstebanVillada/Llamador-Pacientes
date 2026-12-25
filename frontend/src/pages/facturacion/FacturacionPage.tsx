@@ -23,6 +23,7 @@ import {
   clearFacturacionSessionStorage,
   FACTURACION_TURNO_SESSION_PREFIX,
   loadFacturacionConfig,
+  getOrCreateFacturacionTabId,
   loadFacturacionDraft,
   saveFacturacionConfig,
   saveFacturacionDraft,
@@ -383,6 +384,8 @@ export default function FacturacionPage() {
   const [cfg, setCfg] = useState<FacturacionStoredConfig | null>(null);
   const cfgRef = useRef(cfg);
   cfgRef.current = cfg;
+  const facturacionTabIdRef = useRef(getOrCreateFacturacionTabId());
+  const reattachPuestoRef = useRef<(() => Promise<void>) | null>(null);
 
   const [draftSedeId, setDraftSedeId] = useState<number | "">("");
   const [draftSalaId, setDraftSalaId] = useState<number | "">("");
@@ -625,7 +628,12 @@ export default function FacturacionPage() {
           clearFacturacionConfig();
           return;
         }
-        await api.digiturno.ocuparVentanilla(token, vent.id);
+        await api.digiturno.reattachFacturacion(token, {
+          ventanillaId: stored.ventanillaId,
+          sedeId: stored.sedeId,
+          salaId: stored.salaId,
+          tabId: facturacionTabIdRef.current,
+        });
         setCfg(stored);
         setIsConfigured(true);
         setDraftSedeId(stored.sedeId);
@@ -768,6 +776,25 @@ export default function FacturacionPage() {
     };
   }, [token, colaWsSalaId, fetchVentanillasForSala]);
 
+  const sincronizarEstadoConexion = useCallback(async () => {
+    if (!token || !cfg?.ventanillaId) return;
+    try {
+      const st = await api.digiturno.getEstadoConexionFacturacion(token, cfg.ventanillaId);
+      setModoDesconectado(st.desconectado);
+      setMotivoPausa(st.motivo);
+      if (st.llamado_automatico != null) setLlamadoAutomatico(Boolean(st.llamado_automatico));
+      if (st.tiempo_espera_segundos != null) setTiempoEsperaSegundos(st.tiempo_espera_segundos);
+      if (st.desconectado && st.hora_inicio) {
+        setPausaInicioMs(parseDigiturnoTimestamp(st.hora_inicio).getTime());
+      } else {
+        setPausaInicioMs(null);
+        setPausaElapsed(0);
+      }
+    } catch {
+      /* estado opcional */
+    }
+  }, [token, cfg?.ventanillaId]);
+
   const { status: colaWsStatus } = useDigiturnoColaWs(
     colaWsSalaId,
     token,
@@ -833,26 +860,33 @@ export default function FacturacionPage() {
       void reloadCola(event);
     },
     Boolean(token && colaWsSalaId),
+    {
+      onOpen: () => {
+        void reattachPuestoRef.current?.();
+        void sincronizarEstadoConexion();
+      },
+      presencePayload: () => {
+        const active = cfgRef.current;
+        if (!active?.ventanillaId) return { tab_id: facturacionTabIdRef.current };
+        return {
+          tab_id: facturacionTabIdRef.current,
+          ventanilla_id: active.ventanillaId,
+          sede_id: active.sedeId,
+          sala_id: active.salaId,
+        };
+      },
+    },
   );
 
-  const sincronizarEstadoConexion = useCallback(async () => {
-    if (!token || !cfg?.ventanillaId) return;
-    try {
-      const st = await api.digiturno.getEstadoConexionFacturacion(token, cfg.ventanillaId);
-      setModoDesconectado(st.desconectado);
-      setMotivoPausa(st.motivo);
-      if (st.llamado_automatico != null) setLlamadoAutomatico(Boolean(st.llamado_automatico));
-      if (st.tiempo_espera_segundos != null) setTiempoEsperaSegundos(st.tiempo_espera_segundos);
-      if (st.desconectado && st.hora_inicio) {
-        setPausaInicioMs(parseDigiturnoTimestamp(st.hora_inicio).getTime());
-      } else {
-        setPausaInicioMs(null);
-        setPausaElapsed(0);
-      }
-    } catch {
-      /* estado opcional */
-    }
-  }, [token, cfg?.ventanillaId]);
+  useEffect(() => {
+    if (!token || !isConfigured) return;
+    const tabId = facturacionTabIdRef.current;
+    const onPageHide = () => {
+      void api.digiturno.notifyFacturacionPagehide(token, tabId);
+    };
+    window.addEventListener("pagehide", onPageHide);
+    return () => window.removeEventListener("pagehide", onPageHide);
+  }, [token, isConfigured]);
 
   useEffect(() => {
     if (!isConfigured || !cfg?.ventanillaId) return;
@@ -1005,6 +1039,36 @@ export default function FacturacionPage() {
     limpiarConsultaPaciente();
     if (username) persistTurnoActivoSession(username, null, null);
   }, [username, limpiarConsultaPaciente]);
+
+  const expulsarPorConflictoVentanilla = useCallback(async (mensaje: string) => {
+    toast.error(mensaje);
+    clearFacturacionConfig();
+    clearTurnoActivo();
+    setCfg(null);
+    setIsConfigured(false);
+    setDraftVentanillaId("");
+  }, [clearTurnoActivo]);
+
+  const reattachPuestoActivo = useCallback(async () => {
+    const active = cfgRef.current;
+    if (!token || !active?.ventanillaId) return;
+    try {
+      await api.digiturno.reattachFacturacion(token, {
+        ventanillaId: active.ventanillaId,
+        sedeId: active.sedeId,
+        salaId: active.salaId,
+        tabId: facturacionTabIdRef.current,
+      });
+    } catch (e) {
+      if (e instanceof ApiHttpError && e.status === 409) {
+        await expulsarPorConflictoVentanilla(
+          "Tu ventanilla ya la ocupa otro operador. Vuelve a Configuración de Puesto.",
+        );
+      }
+    }
+  }, [token, expulsarPorConflictoVentanilla]);
+
+  reattachPuestoRef.current = reattachPuestoActivo;
 
   const expulsarPorRelevo = useCallback(
     (opts: { ventanillaNombre: string; usuarioEntrante: string }) => {
@@ -1521,7 +1585,9 @@ export default function FacturacionPage() {
                         ocupante: libre
                           ? undefined
                           : ocupanteUser
-                            ? `Ocupada · ${ocupanteUser}`
+                            ? v.operador_sin_conexion
+                              ? `Sin conexión · ${ocupanteUser}`
+                              : `Ocupada · ${ocupanteUser}`
                             : "Ocupada",
                       };
                     })}
@@ -1553,6 +1619,16 @@ export default function FacturacionPage() {
 
   return (
     <div className="min-h-screen bg-slate-50">
+      {(colaWsStatus === "reconnecting" ||
+        colaWsStatus === "connecting" ||
+        (typeof navigator !== "undefined" && !navigator.onLine)) && (
+        <div
+          className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-sm text-amber-900"
+          role="status"
+        >
+          Sin conexión · intentando reconectar automáticamente…
+        </div>
+      )}
       <header className="border-b border-gray-200 bg-white px-4 py-3 shadow-sm">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">

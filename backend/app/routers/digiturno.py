@@ -37,6 +37,8 @@ from app.schemas.digiturno import (
     TurnoLlamarBody,
     FacturacionEstadoConexionBody,
     FacturacionEstadoConexionOut,
+    FacturacionPagehideBody,
+    FacturacionReattachBody,
     TurnoOut,
     AsignacionVentanillasOut,
     AsignacionVentanillasResumenOut,
@@ -728,9 +730,12 @@ async def post_facturacion_desconectar(
     from app.services.digiturno_operador_sesion_service import finalizar_sesion_operativa
     from app.services.digiturno_ventanilla_notify import notify_tras_liberar_usuario
 
+    from app.services.digiturno_ventanilla_retencion import limpiar_retencion_usuario
+
     fac_conexion_svc.cerrar_pausas_usuario(db, user, user.id)
     finalizar_sesion_operativa(db, user.id, user=user, motivo="desconexion_explicita")
     db.commit()
+    limpiar_retencion_usuario(user.id)
     liberadas = svc.liberar_todos_puestos_usuario(db, user.id)
     if liberadas:
         await notify_tras_liberar_usuario(db, liberadas)
@@ -739,6 +744,48 @@ async def post_facturacion_desconectar(
     except Exception:
         logger.exception("notify_monitoreo_actualizado falló")
     return MessageOut(message="Ventanilla liberada")
+
+
+@router.post("/facturacion/reattach", response_model=VentanillaOut)
+async def post_facturacion_reattach(
+    body: FacturacionReattachBody,
+    response: Response,
+    db: Session = Depends(get_db),
+    user: Usuario = Depends(require_facturacion),
+):
+    from app.services.digiturno_facturacion_presencia_service import (
+        ReattachVentanillaError,
+        reattach_facturacion_operador,
+    )
+
+    _set_no_cache_headers(response)
+    try:
+        row = await reattach_facturacion_operador(
+            db,
+            user,
+            ventanilla_id=body.ventanilla_id,
+            sede_id=body.sede_id,
+            sala_id=body.sala_id,
+            tab_id=body.tab_id,
+        )
+    except ReattachVentanillaError as exc:
+        if exc.code == "not_found":
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        if exc.code == "ventanilla_ocupada_por_otro":
+            raise HTTPException(status_code=409, detail="ventanilla_ocupada_por_otro") from exc
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return VentanillaOut(**svc.serializar_ventanilla_admin(db, row, username_hint=user.username))
+
+
+@router.post("/facturacion/pagehide", response_model=MessageOut)
+async def post_facturacion_pagehide(
+    body: FacturacionPagehideBody,
+    user: Usuario = Depends(require_facturacion),
+):
+    from app.websocket.digiturno_ventanilla_presence import digiturno_ventanilla_presence
+
+    digiturno_ventanilla_presence.notify_pagehide(user.id, body.tab_id)
+    return MessageOut(message="ok")
 
 
 @router.get(

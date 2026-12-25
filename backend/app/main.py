@@ -33,7 +33,10 @@ from app.routers import (
 )
 from app.websocket.manager import sala_manager
 from app.websocket.digiturno_ventanilla_presence import digiturno_ventanilla_presence
-from app.services.digiturno_ventanilla_notify import release_user_ventanillas_presence
+from app.services.digiturno_ventanilla_notify import (
+    disconnect_user_network_presence,
+    release_user_ventanillas_full,
+)
 
 settings = get_settings()
 
@@ -71,7 +74,10 @@ async def lifespan(_app: FastAPI):
     ensure_llamador_usuarios_modulos_permitidos()
     ensure_digiturno_prod_aut_config_table()
     ensure_digiturno_prod_aut_letras_table()
-    digiturno_ventanilla_presence.set_release_callback(release_user_ventanillas_presence)
+    digiturno_ventanilla_presence.set_callbacks(
+        network_disconnect=disconnect_user_network_presence,
+        full_release=release_user_ventanillas_full,
+    )
     from app.database import SessionLocal
     from app.routers.digiturno import _ensure_daily_auto_reset_y_notificar
 
