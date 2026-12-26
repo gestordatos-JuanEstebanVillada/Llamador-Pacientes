@@ -12,6 +12,7 @@ import {
   Hash,
   Layers,
   LayoutDashboard,
+  BookOpen,
   LogOut,
   Monitor,
   Stethoscope,
@@ -639,7 +640,22 @@ export function AdminSidebar({
         })}
       </nav>
 
-      <div className="mt-auto shrink-0 border-t border-gray-200 p-2">
+      <div className="mt-auto shrink-0 border-t border-gray-200 p-2 space-y-1">
+        <Link
+          to="/admin/manual"
+          title={isCollapsed ? "Mapa de flujo" : undefined}
+          aria-label="Mapa de flujo"
+          className={`w-full flex items-center gap-3 rounded-xl text-sm transition-colors ${
+            isCollapsed ? "justify-center px-2 py-2.5" : "px-3 py-2.5"
+          } ${
+            location.pathname === "/admin/manual" || location.pathname.startsWith("/admin/manual/")
+              ? "bg-rose-50 text-rose-600 font-medium"
+              : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+          }`}
+        >
+          <BookOpen className="h-5 w-5 shrink-0 text-slate-500" aria-hidden />
+          <span className={isCollapsed ? "hidden" : ""}>Mapa de flujo</span>
+        </Link>
         <button
           type="button"
           onClick={onLogout}

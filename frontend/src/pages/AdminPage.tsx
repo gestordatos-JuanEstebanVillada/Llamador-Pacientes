@@ -13,6 +13,7 @@ import { AdminGestorGuard, useGestorAdminModuleDefault } from "../components/adm
 import { AdminSidebar } from "../components/admin/AdminSidebar";
 import { GestorModulosPanel } from "../components/admin/GestorModulosPanel";
 import { DigiturnoAdminRoutes } from "../components/admin/digiturno/DigiturnoAdminRoutes";
+import { ManualDeUsoView } from "../components/admin/manual/ManualDeUsoView";
 import {
   loadAdminPanelModule,
   saveAdminPanelModule,
@@ -242,6 +243,7 @@ export default function AdminPage() {
         <AdminGestorGuard>
         <Routes>
           <Route path="/" element={<Navigate to="dashboard" replace />} />
+          <Route path="manual" element={<ManualDeUsoView />} />
           <Route
             path="dashboard"
             element={

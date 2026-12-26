@@ -18,22 +18,17 @@ function recepcionMs(turno: DigiturnoTurno): number {
   return parseDigiturnoTimestamp(turno.fecha_recepcion).getTime();
 }
 
-function sortKeyColaFacturacion(turno: DigiturnoTurno): [number, number, number, number] {
+function sortKeyColaFacturacion(turno: DigiturnoTurno): [number, number, number] {
   const ts = recepcionMs(turno) / 1000;
   const fichaId = turno.id;
-  if (esPrioritariaColaFacturacion(turno)) {
-    return [0, 0, -ts, -fichaId];
-  }
-  const codigo = (turno.codigo_ficha ?? "").trim().toUpperCase();
-  const esS3 = codigo.startsWith("S3") ? 0 : 1;
-  return [1, esS3, ts, fichaId];
+  const bloquePrioritaria = esPrioritariaColaFacturacion(turno) ? 0 : 1;
+  return [bloquePrioritaria, ts, fichaId];
 }
 
-function cmpKey(a: [number, number, number, number], b: [number, number, number, number]): number {
+function cmpKey(a: [number, number, number], b: [number, number, number]): number {
   if (a[0] !== b[0]) return a[0] - b[0];
   if (a[1] !== b[1]) return a[1] - b[1];
-  if (a[2] !== b[2]) return a[2] - b[2];
-  return a[3] - b[3];
+  return a[2] - b[2];
 }
 
 /** Orden idéntico al backend (`sort_key_cola_facturacion`). */

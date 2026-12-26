@@ -523,9 +523,18 @@ def _es_prioridad_preferencial(prioridad: DigiturnoPrioridad) -> bool:
     return prioridad.nivel_prioridad < 99 and prioridad.nombre.strip().lower() != "general"
 
 
-def _codigo_ficha(letra: str, numero: int, prioridad: DigiturnoPrioridad | None = None) -> str:
+def _codigo_ficha(
+    letra: str,
+    numero: int,
+    prioridad: DigiturnoPrioridad | None = None,
+    *,
+    tiene_tiempo_limite: bool = False,
+) -> str:
+    """Una sola «P»: llevaP = (!General) || tiene_tiempo_limite (flag BD, no duplicar en letra)."""
     letra_base = letra.strip().upper().replace(" ", "")
-    if prioridad is not None and _es_prioridad_preferencial(prioridad):
+    es_general = prioridad is None or _nombre_prioridad_general(prioridad.nombre)
+    lleva_p = (not es_general) or bool(tiene_tiempo_limite)
+    if lleva_p:
         return f"{letra_base}P{numero}"
     return f"{letra_base}{numero}"
 
@@ -600,14 +609,11 @@ def _timestamp_recepcion_turno(turno: DigiturnoTurno) -> float:
 
 
 def sort_key_cola_facturacion(turno: DigiturnoTurno) -> tuple:
-    """Clave única: prioritarias siempre arriba (LIFO); General debajo (S3 luego FIFO +ts)."""
+    """Prioritarias arriba; FIFO estricto (fecha_recepcion ASC, id ASC) en cada bloque."""
     ts = _timestamp_recepcion_turno(turno)
     ficha_id = int(turno.id)
-    if es_prioritaria_cola_facturacion(turno):
-        return (0, 0, -ts, -ficha_id)
-    codigo = (turno.codigo_ficha or "").strip().upper()
-    es_s3 = 0 if codigo.startswith("S3") else 1
-    return (1, es_s3, ts, ficha_id)
+    bloque = 0 if es_prioritaria_cola_facturacion(turno) else 1
+    return (bloque, ts, ficha_id)
 
 
 def ordenar_fichas_cola_facturacion(
@@ -990,7 +996,12 @@ def emitir_turno(
     for _ in range(MAX_FICHA_RETRIES):
         try:
             numero = _next_numero_ficha(db, sede_id, letra_id, fecha_op)
-            codigo = _codigo_ficha(letra.letra, numero, prioridad)
+            codigo = _codigo_ficha(
+                letra.letra,
+                numero,
+                prioridad,
+                tiene_tiempo_limite=bool(flag_tl),
+            )
             turno = DigiturnoTurno(
                 sede_id=sede_id,
                 sala_id=sala_id,
@@ -1513,7 +1524,13 @@ def reasignar_letra_turno(
         db.query(DigiturnoLetraAtencion).filter(DigiturnoLetraAtencion.id == turno.letra_id).first()
     )
     if letra_actual and prio:
-        turno.codigo_ficha = _codigo_ficha(letra_actual.letra, turno.numero_ficha, prio)
+        tl_flag = int(getattr(turno, "tiene_tiempo_limite", 0) or 0) == 1
+        turno.codigo_ficha = _codigo_ficha(
+            letra_actual.letra,
+            turno.numero_ficha,
+            prio,
+            tiene_tiempo_limite=tl_flag,
+        )
     if turno.estado == "LLAMADO_FACTURACION":
         turno.estado = "EN_ESPERA_FACTURACION"
         turno.ventanilla_id = None
